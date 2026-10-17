@@ -595,8 +595,8 @@ describe.skipIf(!url)("reading sessions and the timer with PostgreSQL", () => {
       const ready = new Promise<number>((resolve, reject) => { locked = resolve; lockFailed = reject; });
       const gate = new Promise<void>(resolve => { unlock = resolve; });
       const holder = client!.begin(async tx => {
-        const [backend] = await tx`select pg_backend_pid()::int as pid`;
-        await tx`select id from readings where id=${a.reading.id}::uuid for update`;
+        const [backend] = await tx.unsafe("select pg_backend_pid()::int as pid");
+        await tx.unsafe("select id from readings where id=$1::uuid for update", [a.reading.id]);
         locked(Number(backend.pid));
         await gate;
       });
