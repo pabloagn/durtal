@@ -365,6 +365,16 @@ export interface UndoProgress {
     pausedAt: string | null;
     pausedSeconds: number;
     fixedSessionId: string | null;
+    /** Exact pre-stop state, not a replay from the reading's original start. */
+    before?: {
+      position: Pos;
+      start: Pick<Pos, "page" | "percent" | "minutes">;
+      editionId: string | null;
+      format: ReadingFormat;
+      pagesTotal: number | null;
+      note: string | null;
+      lastReadAt: string | null;
+    };
   } | null;
 }
 
@@ -414,6 +424,12 @@ export async function recordProgress(
     }
     const sessionTotals = { totalPages: sessionPagesTotal, totalMinutes: reading.totalMinutes };
     const current = currentOf(reading);
+    const beforeTimer = timer ? {
+      position: { ...current },
+      start: { page: timer.startPage, percent: timer.startPercent, minutes: timer.startMinutes },
+      editionId: timer.editionId, format: timer.format, pagesTotal: timer.pagesTotal, note: timer.note,
+      lastReadAt: reading.lastReadAt?.toISOString() ?? null,
+    } : undefined;
     // Without an audio position, a time entry describes this sitting, not a
     // replacement for the page/share already reached (SLN-926).
     const timeInput = input.minutes ?? input.addMinutes;
@@ -521,7 +537,7 @@ export async function recordProgress(
       if (timerRow) {
         // The timer starts and ends at the corrected position: 0 pages, its time still counts
         next = sessionOrder([...next, timerRow]);
-        undo = { ...undo, sessionId: timerRow.id, timer: { pausedAt: timer!.pausedAt?.toISOString() ?? null, pausedSeconds: timer!.pausedSeconds, fixedSessionId: latest!.id } };
+        undo = { ...undo, sessionId: timerRow.id, timer: { pausedAt: timer!.pausedAt?.toISOString() ?? null, pausedSeconds: timer!.pausedSeconds, fixedSessionId: latest!.id, before: beforeTimer } };
       }
     } else if (timerRow) {
       session = timerRow;
@@ -530,7 +546,7 @@ export async function recordProgress(
         sessionId: session.id,
         restoreEnd: null,
         repause: resumed,
-        timer: { pausedAt: timer!.pausedAt?.toISOString() ?? null, pausedSeconds: timer!.pausedSeconds, fixedSessionId: null },
+        timer: { pausedAt: timer!.pausedAt?.toISOString() ?? null, pausedSeconds: timer!.pausedSeconds, fixedSessionId: null, before: beforeTimer },
       };
     } else {
       session = {
@@ -563,6 +579,22 @@ export async function recordProgress(
       undo = { sessionId: session.id, restoreEnd: null, repause: resumed };
     }
     const plan = planPositions(reading, next);
+    if (timerRow && timer && mode !== "fix") {
+      // A timer captured the user's position when it began. Older history
+      // must not replace that snapshot. A positional log/correction saved
+      // during the timer advances its start, so those pages count only once.
+      const advanced = ordered.some(s => sessionHasPosition(s)
+        && Math.max(s.createdAt.getTime(), s.updatedAt.getTime()) >= timer.createdAt.getTime());
+      const captured = timer.startPage != null || timer.startPercent != null || timer.startMinutes != null;
+      const fromCurrent = advanced || !captured;
+      const origin = fromCurrent ? current : beforeTimer!.start;
+      const sameEdition = sessionEditionId === (fromCurrent ? reading.editionId : timer.editionId);
+      const mapped = sameEdition ? origin : remapPosition(origin.percent, sessionTotals);
+      plan.starts.set(timerRow.id, { startPage: mapped.page, startPercent: mapped.percent, startMinutes: mapped.minutes });
+      // A stopped timer without any numeric place must not turn an unknown
+      // current position into the ordinary empty-history zero fallback.
+      if (!sessionHasPosition(timerRow)) Object.assign(plan.position, current, { chapter: chapter ?? current.chapter });
+    }
     const start = plan.starts.get(session.id)!;
     const queries = (d: Db) => [
       ...guardReading(d, reading.id, reading.fingerprint, opts.fingerprint ? STALE_READING : STALE_RETRY),
