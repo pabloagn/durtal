@@ -10,7 +10,7 @@ import { appTimeZone } from "@/lib/utils/date";
 import { isOpenStatus } from "./constants";
 import { readingDay } from "./dates";
 import { readingDayStartHour } from "./day";
-import { guardReading, loadReading, loadSessions, recomputeQueries, type Session, type UndoProgress } from "./service";
+import { guardReading, loadReading, loadSessions, recomputeQueries, positionValues, checkWithinTotals, editionPages, type Session, type UndoProgress } from "./service";
 import { durationWords, elapsedSeconds, TIMER_GONE } from "./timer";
 
 /*
@@ -192,11 +192,25 @@ export async function undoStop(sessionId: string, fingerprint: string, undo: Und
   if (!reading) throw new ExpectedActionError("This reading no longer exists");
   if (reading.fingerprint !== fingerprint) throw new ExpectedActionError("This reading changed elsewhere; reload before saving");
   const sessions = await loadSessions(reading.id);
+  const before = undo.timer?.before;
+  if (before) {
+    checkWithinTotals(before.position, reading);
+    checkWithinTotals(before.start, { totalPages: before.pagesTotal, totalMinutes: reading.totalMinutes });
+    if (before.editionId) {
+      const edition = await editionPages(before.editionId);
+      if (!edition || edition.workId !== reading.workId) throw new ExpectedActionError("This edition belongs to another book");
+    }
+  }
+  const restoredStart = before ? {
+    startPage: before.start.page, startPercent: before.start.percent, startMinutes: before.start.minutes,
+    editionId: before.editionId, format: before.format, pagesTotal: before.pagesTotal, note: before.note,
+  } : {};
   const fixedId = undo.timer?.fixedSessionId ?? null;
   const now = new Date();
   const pausedAt = undo.timer?.pausedAt ? new Date(undo.timer.pausedAt) : null;
   const runningAgain: Session = {
     ...row,
+    ...restoredStart,
     endedAt: null,
     durationSeconds: null,
     endPage: null,
@@ -216,10 +230,16 @@ export async function undoStop(sessionId: string, fingerprint: string, undo: Und
   await withReadableErrors(() =>
     atomic((d) => [
       ...guardReading(d, reading.id, fingerprint),
+      ...(before?.editionId ? [
+        // Ownership may change after the preflight read. SHARE also prevents
+        // a non-key work_id update until this restoration commits.
+        d.execute(sql`select id from editions where id = ${before.editionId}::uuid for share`),
+        d.execute(assertSql(sql`exists (select 1 from editions where id = ${before.editionId}::uuid and work_id = ${reading.workId}::uuid)`, "This edition belongs to another book")),
+      ] : []),
       d.execute(assertSql(sql`not exists (select 1 from reading_sessions where source = 'timer' and ended_at is null)`, "A timer is running for another book")),
       d
         .update(readingSessions)
-        .set({ endedAt: null, durationSeconds: null, endPage: null, endPercent: null, endMinutes: null, endChapter: null, pausedAt, pausedSeconds: runningAgain.pausedSeconds, updatedAt: now })
+        .set({ ...restoredStart, endedAt: null, durationSeconds: null, endPage: null, endPercent: null, endMinutes: null, endChapter: null, pausedAt, pausedSeconds: runningAgain.pausedSeconds, updatedAt: now })
         .where(eq(readingSessions.id, row.id)),
       ...(fixedId && undo.restoreEnd
         ? [
@@ -230,6 +250,9 @@ export async function undoStop(sessionId: string, fingerprint: string, undo: Und
           ]
         : []),
       ...recomputeQueries(d, { ...reading, status }, remaining, now),
+      // Only the fingerprint-guarded immediate Undo restores this snapshot.
+      // Later session edits/deletes continue to use ordinary history replay.
+      ...(before ? [d.update(readings).set({ ...positionValues(before.position), lastReadAt: before.lastReadAt === null ? null : new Date(before.lastReadAt), updatedAt: now }).where(eq(readings.id, reading.id))] : []),
       ...(status !== reading.status
         ? [
             d.update(readings).set({ status, updatedAt: now }).where(eq(readings.id, reading.id)),

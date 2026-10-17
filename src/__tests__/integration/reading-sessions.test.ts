@@ -396,6 +396,306 @@ describe.skipIf(!url)("reading sessions and the timer with PostgreSQL", () => {
     });
   });
 
+  describe("timer origin with unknown reading start (SLN-996)", () => {
+    async function legacyPosition(position = { page: 60 as number | null, percent: 25 as number | null, minutes: null as number | null }, audio = false) {
+      const a = await started("Legacy timer", 240);
+      await q(`update readings set start_page=null,start_percent=null,start_minutes=null,
+        current_page=$2,current_percent=$3,current_minutes=$4,
+        format=$5,unit=$6,total_pages=$7,total_minutes=$8 where id=$1`,
+      [a.reading.id, position.page, position.percent, position.minutes, audio ? "audio" : "print", audio ? "minutes" : position.page == null ? "percent" : "pages", audio ? null : 240, audio ? 600 : null]);
+      return a;
+    }
+    const timerRow = async (id: string) => (await q(`select edition_id,format,pages_total,note,start_page,start_percent::float8,start_minutes,end_page,end_percent::float8,end_minutes,ended_at,duration_seconds,paused_at,paused_seconds,pages_read from reading_sessions where id=$1`, [id]))[0];
+    const unrelated = async (id: string) => ({
+      readings: await value(`select coalesce(string_agg(md5(to_jsonb(r)::text),'' order by id),'') from readings r where id<>$1`, [id]),
+      sessions: await value(`select coalesce(string_agg(md5(to_jsonb(s)::text),'' order by id),'') from reading_sessions s where reading_id<>$1`, [id]),
+    });
+
+    it.each([false, true])("restores60 after a real timer start, including legacy null timer counters=%s", async legacyTimer => {
+      const a = await legacyPosition();
+      const other = await started("Unrelated timer book");
+      await log(other.reading.id, { page: 120, durationSeconds: 300, note: "Unrelated session stays byte-identical" });
+      const otherRows = await unrelated(a.reading.id);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      expect(await timerRow(sessionId)).toMatchObject({ start_page: 60, start_percent: 25, start_minutes: null });
+      if (legacyTimer) await q(`update reading_sessions set start_page=null,start_percent=null,start_minutes=null where id=$1`, [sessionId]);
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      expect(await timerRow(sessionId)).toMatchObject({ start_page: 60, start_percent: 25, start_minutes: null, end_page: 61, pages_read: 1 });
+      expect(stopped.reading).toMatchObject({ currentPage: 61, startPage: null, startPercent: null, startMinutes: null });
+      expect(await unrelated(a.reading.id)).toEqual(otherRows);
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: 60, currentPercent: 25, currentMinutes: null, startPage: null, startPercent: null, startMinutes: null });
+      expect((await getRunningTimer())?.sessionId).toBe(sessionId);
+      expect(await timerRow(sessionId)).toMatchObject({ end_page: null, end_percent: null, end_minutes: null, ended_at: null, duration_seconds: null });
+      expect(await unrelated(a.reading.id)).toEqual(otherRows);
+      const repeated = await stopTimer({ sessionId, page: 62 });
+      expect(await unrelated(a.reading.id)).toEqual(otherRows);
+      const again = await undoStopTimer({ sessionId, fingerprint: repeated.reading.fingerprint, undo: repeated.undo });
+      expect(again).toMatchObject({ currentPage: 60, currentPercent: 25, currentMinutes: null });
+      expect(await unrelated(a.reading.id)).toEqual(otherRows);
+    });
+
+    it.each([
+      { name: "page only", position: { page: 60, percent: null, minutes: null }, stop: { page: 61 }, audio: false },
+      { name: "percent only", position: { page: null, percent: 25, minutes: null }, stop: { percent: 30 }, audio: false },
+      { name: "audio only", position: { page: null, percent: null, minutes: 90 }, stop: { minutes: 120 }, audio: true },
+      { name: "entirely unknown", position: { page: null, percent: null, minutes: null }, stop: { chapter: "I" }, audio: false },
+    ])("preserves unknown dimensions: $name", async ({ position, stop, audio }) => {
+      const a = await legacyPosition(position, audio);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, ...stop });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: position.page, currentPercent: position.percent, currentMinutes: position.minutes, startPage: null, startPercent: null, startMinutes: null });
+    });
+
+    it("restores current60 even when the original reading start is zero", async () => {
+      const a = await legacyPosition();
+      await q(`update readings set start_page=0 where id=$1`, [a.reading.id]);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ startPage: 0, startPercent: null, currentPage: 60, currentPercent: 25, currentMinutes: null });
+    });
+
+    it("keeps duration-only predecessors intact without changing manual history replay", async () => {
+      const a = await legacyPosition();
+      const duration = await log(a.reading.id, { minutes: 5 });
+      const durationBefore = await value(`select md5(to_jsonb(s)::text) from reading_sessions s where id=$1`, [duration.session.id]);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored.currentPage).toBe(60);
+      expect(await value(`select md5(to_jsonb(s)::text) from reading_sessions s where id=$1`, [duration.session.id])).toBe(durationBefore);
+      const stopAgain = await stopTimer({ sessionId, page: 61 });
+      await updateSession({ sessionId, fingerprint: stopAgain.reading.fingerprint, note: "Later genuine edit" });
+      await expect(undoStopTimer({ sessionId, fingerprint: stopAgain.reading.fingerprint, undo: stopAgain.undo })).rejects.toThrow("changed elsewhere");
+      // A later edit is ordinary replay, not an implicit use of the old Undo snapshot.
+      expect((await timerRow(sessionId)).start_page).toBe(0);
+    });
+
+    it("keeps an earlier positional log authoritative through correction, Undo and deletion", async () => {
+      const a = await legacyPosition();
+      const first = await log(a.reading.id, { page: 80 });
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 70, goingBack: "fix_last_log" });
+      expect(stopped.session).toMatchObject({ startPage: 70, endPage: 70 });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored.currentPage).toBe(80);
+      await discardTimer({ sessionId });
+      await deleteSession({ sessionId: first.session.id, fingerprint: await fp(a.reading.id) });
+      expect((await loadReading(a.reading.id))!).toMatchObject({ currentPage: 0, currentPercent: 0 });
+    });
+
+    it("keeps a captured timer zero while restoring the reading's advanced current position", async () => {
+      const a = await legacyPosition({ page: 0, percent: 0, minutes: null });
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await q(`update readings set current_page=60,current_percent=25 where id=$1`, [a.reading.id]);
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      expect(stopped.session).toMatchObject({ startPage: 0, startPercent: 0 });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: 60, currentPercent: 25 });
+      expect(await timerRow(sessionId)).toMatchObject({ start_page: 0, start_percent: 0 });
+    });
+
+    it("restores current ahead of older positional history and preserves chapter text or null", async () => {
+      const a = await legacyPosition();
+      await log(a.reading.id, { page: 50 });
+      await q(`update readings set current_page=60,current_percent=25,current_chapter='Before' where id=$1`, [a.reading.id]);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61, chapter: "After" });
+      expect(stopped.session.startPage).toBe(60);
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: 60, currentPercent: 25, currentChapter: "Before" });
+      await q(`update readings set current_chapter=null where id=$1`, [a.reading.id]);
+      const again = await stopTimer({ sessionId, page: 62, chapter: "After again" });
+      const back = await undoStopTimer({ sessionId, fingerprint: again.reading.fingerprint, undo: again.undo });
+      expect(back.currentChapter).toBeNull();
+    });
+
+    it("accepts an older Undo payload and rejects impossible snapshot coordinates before writing", async () => {
+      const a = await legacyPosition();
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      const bad = { ...stopped.undo, timer: { ...stopped.undo.timer!, before: { ...stopped.undo.timer!.before!, position: { ...stopped.undo.timer!.before!.position, page: 241 } } } };
+      await expect(undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: bad })).rejects.toThrow("last page");
+      expect((await loadReading(a.reading.id))!.currentPage).toBe(61);
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+      const { before: _before, ...oldTimer } = stopped.undo.timer!;
+      await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: { ...stopped.undo, timer: oldTimer } });
+      expect((await getRunningTimer())?.sessionId).toBe(sessionId);
+      expect((await loadReading(a.reading.id))!.currentPage).toBe(0);
+    });
+
+    it.each([false, true])("restores original timer edition/format/total context (null edition=%s)", async noEdition => {
+      const a = await legacyPosition();
+      if (noEdition) await q(`update readings set edition_id=null where id=$1`, [a.reading.id]);
+      const alternate = await value(`insert into editions(work_id,title,language,page_count) values ($1,'Alternate','en',480) returning id`, [a.workId]);
+      await q(`update readings set last_read_at=$2::timestamptz where id=$1`, [a.reading.id, "2026-09-01T12:34:56.789+02:00"]);
+      const before = (await loadReading(a.reading.id))!;
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      const originalNote = " " + "x".repeat(1998) + " ";
+      await q(`update reading_sessions set note=$2 where id=$1`, [sessionId, originalNote]);
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, editionId: alternate, format: "ebook", page: 122, note: "After note" });
+      expect(await timerRow(sessionId)).toMatchObject({ edition_id: alternate, format: "ebook", pages_total: 480, start_page: 120, note: "After note" });
+      // recordProgress changes the session's edition/format, not the reading's.
+      expect(stopped.reading).toMatchObject({ editionId: before.editionId, format: before.format, unit: before.unit });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ editionId: before.editionId, format: before.format, unit: before.unit, currentPage: 60, currentPercent: 25, currentMinutes: null, lastReadAt: before.lastReadAt });
+      expect(await timerRow(sessionId)).toMatchObject({ edition_id: before.editionId, format: "print", pages_total: 240, start_page: 60, start_percent: 25, start_minutes: null, note: originalNote });
+    });
+
+    it.each(["removed", "moved to another work"])("refuses Undo when its original timer edition is %s after Stop", async change => {
+      const a = await legacyPosition();
+      const other = await started("Other edition owner");
+      const alternate = await value(`insert into editions(work_id,title,language,page_count) values ($1,'Alternate','en',480) returning id`, [a.workId]);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      // A valid same-work edition switch while the timer runs leaves its captured
+      // start in the original edition. Stop then files it under the new edition.
+      await q(`update readings set edition_id=$2,total_pages=480,current_page=120,current_percent=25 where id=$1`, [a.reading.id, alternate]);
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, editionId: alternate, format: "ebook", page: 122 });
+      expect(stopped.undo.timer!.before!.editionId).toBe(a.editionId);
+      if (change === "removed") await q(`delete from editions where id=$1`, [a.editionId]);
+      else await q(`update editions set work_id=$2 where id=$1`, [a.editionId, other.workId]);
+      // The changed catalogue row no longer backs the reading or stopped timer:
+      // this tests snapshot validation, not only the ordinary stale fingerprint.
+      expect(await fp(a.reading.id)).toBe(stopped.reading.fingerprint);
+      const before = await value(`select md5(to_jsonb(r)::text) from readings r where id=$1`, [a.reading.id]);
+      const sessionsBefore = await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`);
+      await expect(undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo })).rejects.toThrow("belongs to another book");
+      expect(await value(`select md5(to_jsonb(r)::text) from readings r where id=$1`, [a.reading.id])).toBe(before);
+      expect(await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`)).toBe(sessionsBefore);
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+    });
+
+    it("refuses an edition reassigned after Undo preflight while it waits for the reading lock", async () => {
+      const a = await legacyPosition();
+      const other = await started("Concurrent edition owner");
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      // Keep the same edition ID: the session trigger alone only validates a
+      // changed ID and cannot close this preflight-to-transaction race.
+      expect(stopped.undo.timer!.before!.editionId).toBe(a.editionId);
+      expect((await timerRow(sessionId)).edition_id).toBe(a.editionId);
+      const readingsBefore = await value(`select string_agg(md5(to_jsonb(r)::text),'' order by id) from readings r`);
+      const sessionsBefore = await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`);
+      let locked!: (pid: number) => void;
+      let lockFailed!: (error: unknown) => void;
+      let unlock!: () => void;
+      const ready = new Promise<number>((resolve, reject) => { locked = resolve; lockFailed = reject; });
+      const gate = new Promise<void>(resolve => { unlock = resolve; });
+      const holder = client!.begin(async tx => {
+        const [backend] = await tx.unsafe("select pg_backend_pid()::int as pid");
+        await tx.unsafe("select id from readings where id=$1::uuid for update", [a.reading.id]);
+        locked(Number(backend.pid));
+        await gate;
+      });
+      void holder.catch(lockFailed);
+      const blocker = await ready;
+      const undoing = Promise.allSettled([undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo })]);
+      try {
+        // Positively observe this Undo's reading-row waiter, rather than
+        // guessing when its edition preflight has completed with a sleep.
+        await vi.waitFor(async () => {
+          const waiting = await value<number>(`select count(*)::int from pg_stat_activity a
+            where a.datname=current_database() and $1::int=any(pg_blocking_pids(a.pid))
+            and lower(a.query) like '%from readings%for update%'`, [blocker]);
+          expect(waiting).toBe(1);
+        }, { timeout: 5000, interval: 10 });
+        await q(`update editions set work_id=$2 where id=$1`, [a.editionId, other.workId]);
+        expect(await fp(a.reading.id)).toBe(stopped.reading.fingerprint);
+      } finally {
+        unlock();
+        try { await holder; } finally { await undoing; }
+      }
+      const [result] = await undoing;
+      expect(result.status).toBe("rejected");
+      if (result.status === "rejected") expect(String(result.reason)).toContain("belongs to another book");
+      expect(await value(`select work_id from editions where id=$1`, [a.editionId])).toBe(other.workId);
+      expect(await value(`select string_agg(md5(to_jsonb(r)::text),'' order by id) from readings r`)).toBe(readingsBefore);
+      expect(await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`)).toBe(sessionsBefore);
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+    });
+
+    it("retains captured edition totals when the same-work catalogue page count changes", async () => {
+      const a = await legacyPosition();
+      const alternate = await value(`insert into editions(work_id,title,language,page_count) values ($1,'Alternate','en',480) returning id`, [a.workId]);
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, editionId: alternate, page: 122 });
+      await q(`update editions set page_count=40 where id=$1`, [a.editionId]);
+      // Catalogue correction does not retroactively replace the session's
+      // historical 240-page context or reject its previously valid page60.
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: 60, currentPercent: 25 });
+      expect(await timerRow(sessionId)).toMatchObject({ edition_id: a.editionId, pages_total: 240, start_page: 60, start_percent: 25 });
+    });
+
+    it("refuses an Undo snapshot naming another work's edition", async () => {
+      const a = await legacyPosition();
+      const other = await started("Another work");
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      const forged = { ...stopped.undo, timer: { ...stopped.undo.timer!, before: { ...stopped.undo.timer!.before!, editionId: other.editionId } } };
+      await expect(undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: forged })).rejects.toThrow("belongs to another book");
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+      expect((await loadReading(a.reading.id))!.currentPage).toBe(61);
+    });
+
+    it("restores a paused timer's clock and the legacy position", async () => {
+      const a = await legacyPosition();
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const paused = await pauseTimer({ sessionId });
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      const restored = await undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo });
+      expect(restored).toMatchObject({ currentPage: 60, currentPercent: 25, currentMinutes: null });
+      const timer = await getRunningTimer();
+      expect(timer?.sessionId).toBe(sessionId);
+      expect(new Date(timer!.pausedAt!).getTime()).toBe(new Date(paused!.pausedAt!).getTime());
+      expect(timer?.pausedSeconds).toBe(paused!.pausedSeconds);
+    });
+
+    it("allows only one concurrent stop and one concurrent Undo", async () => {
+      const a = await legacyPosition();
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stops = await Promise.allSettled([stopTimer({ sessionId, page: 61 }), stopTimer({ sessionId, page: 61 })]);
+      const succeeded = stops.filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof stopTimer>>> => result.status === "fulfilled");
+      expect(succeeded).toHaveLength(1);
+      const stopped = succeeded[0].value;
+      const undos = await Promise.allSettled([undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo }), undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo })]);
+      expect(undos.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect((await loadReading(a.reading.id))!.currentPage).toBe(60);
+      expect((await sessionsOf(a.reading.id)).filter(row => row.ended_at == null)).toHaveLength(1);
+    });
+
+    it("refuses Undo after a changed reading or another running timer", async () => {
+      const a = await legacyPosition();
+      const b = await started("Other running timer");
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      await q(`update readings set current_chapter='Changed elsewhere' where id=$1`, [a.reading.id]);
+      await expect(undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo })).rejects.toThrow("changed elsewhere");
+      await startTimer({ readingId: b.reading.id });
+      await expect(undoStopTimer({ sessionId, fingerprint: await fp(a.reading.id), undo: stopped.undo })).rejects.toThrow("A timer is running for Other running timer");
+      expect((await loadReading(a.reading.id))!.currentPage).toBe(61);
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+    });
+  });
+
   describe("settings", () => {
     it("leaves stored reading days alone when the day start hour changes", async () => {
       const a = await started();
