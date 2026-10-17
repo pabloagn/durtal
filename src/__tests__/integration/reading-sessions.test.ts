@@ -577,6 +577,56 @@ describe.skipIf(!url)("reading sessions and the timer with PostgreSQL", () => {
       expect((await timerRow(sessionId)).ended_at).not.toBeNull();
     });
 
+    it("refuses an edition reassigned after Undo preflight while it waits for the reading lock", async () => {
+      const a = await legacyPosition();
+      const other = await started("Concurrent edition owner");
+      const { sessionId } = await startTimer({ readingId: a.reading.id });
+      await backdate(sessionId, 2);
+      const stopped = await stopTimer({ sessionId, page: 61 });
+      // Keep the same edition ID: the session trigger alone only validates a
+      // changed ID and cannot close this preflight-to-transaction race.
+      expect(stopped.undo.timer!.before!.editionId).toBe(a.editionId);
+      expect((await timerRow(sessionId)).edition_id).toBe(a.editionId);
+      const readingsBefore = await value(`select string_agg(md5(to_jsonb(r)::text),'' order by id) from readings r`);
+      const sessionsBefore = await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`);
+      let locked!: (pid: number) => void;
+      let lockFailed!: (error: unknown) => void;
+      let unlock!: () => void;
+      const ready = new Promise<number>((resolve, reject) => { locked = resolve; lockFailed = reject; });
+      const gate = new Promise<void>(resolve => { unlock = resolve; });
+      const holder = client!.begin(async tx => {
+        const [backend] = await tx`select pg_backend_pid()::int as pid`;
+        await tx`select id from readings where id=${a.reading.id}::uuid for update`;
+        locked(Number(backend.pid));
+        await gate;
+      });
+      void holder.catch(lockFailed);
+      const blocker = await ready;
+      const undoing = Promise.allSettled([undoStopTimer({ sessionId, fingerprint: stopped.reading.fingerprint, undo: stopped.undo })]);
+      try {
+        // Positively observe this Undo's reading-row waiter, rather than
+        // guessing when its edition preflight has completed with a sleep.
+        await vi.waitFor(async () => {
+          const waiting = await value<number>(`select count(*)::int from pg_stat_activity a
+            where a.datname=current_database() and $1::int=any(pg_blocking_pids(a.pid))
+            and lower(a.query) like '%from readings%for update%'`, [blocker]);
+          expect(waiting).toBe(1);
+        }, { timeout: 5000, interval: 10 });
+        await q(`update editions set work_id=$2 where id=$1`, [a.editionId, other.workId]);
+        expect(await fp(a.reading.id)).toBe(stopped.reading.fingerprint);
+      } finally {
+        unlock();
+        try { await holder; } finally { await undoing; }
+      }
+      const [result] = await undoing;
+      expect(result.status).toBe("rejected");
+      if (result.status === "rejected") expect(String(result.reason)).toContain("belongs to another book");
+      expect(await value(`select work_id from editions where id=$1`, [a.editionId])).toBe(other.workId);
+      expect(await value(`select string_agg(md5(to_jsonb(r)::text),'' order by id) from readings r`)).toBe(readingsBefore);
+      expect(await value(`select string_agg(md5(to_jsonb(s)::text),'' order by id) from reading_sessions s`)).toBe(sessionsBefore);
+      expect((await timerRow(sessionId)).ended_at).not.toBeNull();
+    });
+
     it("retains captured edition totals when the same-work catalogue page count changes", async () => {
       const a = await legacyPosition();
       const alternate = await value(`insert into editions(work_id,title,language,page_count) values ($1,'Alternate','en',480) returning id`, [a.workId]);

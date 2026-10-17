@@ -230,6 +230,12 @@ export async function undoStop(sessionId: string, fingerprint: string, undo: Und
   await withReadableErrors(() =>
     atomic((d) => [
       ...guardReading(d, reading.id, fingerprint),
+      ...(before?.editionId ? [
+        // Ownership may change after the preflight read. SHARE also prevents
+        // a non-key work_id update until this restoration commits.
+        d.execute(sql`select id from editions where id = ${before.editionId}::uuid for share`),
+        d.execute(assertSql(sql`exists (select 1 from editions where id = ${before.editionId}::uuid and work_id = ${reading.workId}::uuid)`, "This edition belongs to another book")),
+      ] : []),
       d.execute(assertSql(sql`not exists (select 1 from reading_sessions where source = 'timer' and ended_at is null)`, "A timer is running for another book")),
       d
         .update(readingSessions)
