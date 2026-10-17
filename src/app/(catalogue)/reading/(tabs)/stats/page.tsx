@@ -11,6 +11,7 @@ import { GoalCards } from "@/components/reading/goal-card";
 import { BarChart } from "@/components/reading/charts/bar-chart";
 import { CalendarHeatmap } from "@/components/reading/charts/calendar-heatmap";
 import { SectionHeading } from "@/components/shared/section-heading";
+import { RereadHistory } from "@/components/reading/reread-history";
 import { Footnote, NameList, NumberTiles, RankList, StatsSection, audioNote } from "@/components/reading/stats-parts";
 import { getGoalProgress } from "@/lib/actions/reading-goals";
 import { getAppSettings } from "@/lib/actions/settings";
@@ -275,13 +276,7 @@ export default async function ReadingStatsPage({ searchParams }: { searchParams:
                 {/* On touch the rows are 44px apart, so the links' press areas do not overlap */}
                 <ul className="space-y-1.5 text-sm pointer-coarse:space-y-5" data-stats-reread="">
                   {rated.reread.map((r) => (
-                    <li key={r.workId} className="flex items-baseline justify-between gap-3">
-                      {/* The title cuts off inside the link: the link's touch area is not clipped */}
-                      <Link href={book(r)} className="min-w-0 text-command touch-hit pointer-coarse:my-0 pointer-coarse:py-0">
-                        <span className="lines-1">{r.title}</span>
-                      </Link>
-                      <span className="shrink-0 text-xs text-fg-secondary tabular-nums">{r.reads.map((x) => (x === null ? "unrated" : formatRating(x))).join(" · ")}</span>
-                    </li>
+                    <RereadHistory key={r.workId} title={r.title} href={book(r)} reads={r.reads} />
                   ))}
                 </ul>
                 {rated.higherOnReread > 0 && <Footnote>Rated higher on a re-read {count(rated.higherOnReread, "time")}.</Footnote>}
