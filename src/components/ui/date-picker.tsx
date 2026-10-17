@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId } from "react";
 import { DayPicker } from "react-day-picker";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
 import { acquireSurface } from "@/lib/ui/surface-state";
@@ -26,8 +26,10 @@ export function DatePicker({
   min,
   max,
   placeholder = "YYYY-MM-DD",
-  id,
+  id: providedId,
 }: DatePickerProps) {
+  const generatedId = useId();
+  const id = providedId ?? generatedId;
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
