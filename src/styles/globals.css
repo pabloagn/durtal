@@ -1,7 +1,10 @@
 @import "tailwindcss";
 
-/* A phone held sideways: touch on a short screen (SLN-1149). Its first screen
-   is for records, so it takes the icon rail and the phone's sort menu */
+/* The inverse of PHONE_QUERY in Shell. Only a docked sidebar can collapse.
+   Keep the drawer labels in normal flow, outside clipping and ellipsis styles. */
+@custom-variant docked (@media (width >= 48rem) and ((height > 600px) or (not (pointer: coarse))));
+
+/* A phone held sideways keeps the phone sort menu and navigation drawer. */
 @custom-variant sideways (@media (pointer: coarse) and (max-height: 600px));
 
 /* ==========================================================================
@@ -99,9 +102,9 @@ html {
   overflow-y: scroll;
 }
 
-/* Below md the phone navigation bar (48px, fixed) covers the top of the
+/* The phone navigation bar (48px, fixed) covers the top of the
    page: anchors and scrollIntoView stop below it */
-@media (width < 48rem) {
+@media (width < 48rem), (pointer: coarse) and (max-height: 600px) {
   html {
     scroll-padding-top: 3rem;
   }
