@@ -465,3 +465,45 @@ export function tmdbId(value: string) {
   const id = Number(value);
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(id) ? id : null;
 }
+
+const scheduleCache = cache<TmdbRecord<"schedule">>(6 * 3600_000);
+const actorCache = cache<TmdbRecord<"appearances">>(6 * 3600_000);
+
+// Alert checks use one small request per title or actor, never a full refresh.
+// A missing or malformed result must not erase a previous observation.
+export async function checkSchedule(id: number) {
+  const result = await scheduleCache(String(id), () => client().schedule(id));
+  return {
+    id,
+    status: result.status,
+    season: Math.max(0, ...result.seasons.map((s) => s.season_number)),
+    counts: result.seasons.flatMap((s) =>
+      s.season_number > 0 && s.episode_count !== undefined
+        ? [{ season: s.season_number, count: s.episode_count }]
+        : [],
+    ),
+    episodes: [result.last_episode_to_air, result.next_episode_to_air].flatMap(
+      (e) =>
+        e
+          ? [
+              {
+                id: String(e.id),
+                season: e.season_number,
+                number: e.episode_number,
+                airDate: e.air_date,
+              },
+            ]
+          : [],
+    ),
+  };
+}
+export async function checkActor({ id, name }: { id: number; name: string }) {
+  const result = await actorCache(String(id), () => client().appearances(id));
+  const works = new Map(
+    result.cast.map((s) => [
+      s.id,
+      { id: s.id, title: s.name, firstAir: s.first_air_date ?? null },
+    ]),
+  );
+  return { id, name, shows: [...works.values()] };
+}

@@ -25,6 +25,7 @@ const series = z.looseObject({
 const season = z.looseObject({
   id,
   season_number: ordinal,
+  episode_count: ordinal.optional(),
   name: title,
   poster_path: text,
   overview: text,
@@ -126,6 +127,23 @@ const episode = z.looseObject({
   vote_count: ordinal.nullish(),
   crew: z.array(crew).default([]),
   guest_stars: z.array(role).default([]),
+});
+const broadcast = episode.pick({
+  id: true,
+  episode_number: true,
+  season_number: true,
+  air_date: true,
+  show_id: true,
+});
+const schedule = details
+  .pick({ id: true, status: true, seasons: true })
+  .extend({
+    last_episode_to_air: broadcast.nullish(),
+    next_episode_to_air: broadcast.nullish(),
+  });
+const appearances = z.object({
+  id,
+  cast: z.array(series.pick({ id: true, name: true, first_air_date: true })),
 });
 const seasonDetails = season.extend({
   episodes: z.array(episode),
@@ -252,6 +270,26 @@ export function tvMetadata(token: string, language = "en-US") {
         signal,
         { append_to_response: full ? fullShow : "aggregate_credits" },
         !full,
+      );
+    },
+    schedule(showId: number, signal?: AbortSignal) {
+      return read(
+        "tv/" + id.parse(showId),
+        schedule.refine(
+          (s) =>
+            s.id === showId &&
+            [s.last_episode_to_air, s.next_episode_to_air].every(
+              (e) => !e?.show_id || e.show_id === showId,
+            ),
+        ),
+        signal,
+      );
+    },
+    appearances(personId: number, signal?: AbortSignal) {
+      return read(
+        "person/" + id.parse(personId) + "/tv_credits",
+        appearances.refine((p) => p.id === personId),
+        signal,
       );
     },
     season(showId: number, seasonNumber: number, signal?: AbortSignal) {

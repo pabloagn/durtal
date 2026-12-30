@@ -1,0 +1,93 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, createElement, StrictMode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { ShowAlerts } from "@/components/shows/alerts";
+import { getEntries, remove, resetForTests } from "@/lib/notifications/history";
+import { tracked, today } from "./fixture";
+
+vi.mock("@/components/shows/common", () => ({
+  showHref: ({ id }: { id: number }) => "/shows/tmdb-" + id,
+}));
+vi.mock("@/components/shows/provider", () => ({ useShows: () => context }));
+const context = {
+  shows: [tracked()],
+  today,
+  loading: false,
+  busy: false,
+  settings: {
+    episodes: true,
+    premieres: true,
+    changes: true,
+    announcements: true,
+    actors: false,
+    watchlist: true,
+  },
+  refreshSchedules: vi.fn(),
+};
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  localStorage.clear();
+  resetForTests();
+  context.shows = [tracked()];
+  context.refreshSchedules.mockClear();
+  root = createRoot(document.createElement("div"));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  resetForTests();
+});
+async function visit() {
+  act(() =>
+    root.render(createElement(StrictMode, null, createElement(ShowAlerts))),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(550);
+  });
+}
+
+it("coalesces strict-mode visits, links to the show, patches one change and never resurrects a dismissed alert on reload", async () => {
+  const newEpisode = { id: "3", season: 1, number: 3, airDate: today };
+  const fetch = vi.fn(async () =>
+    Response.json({
+      series: [{ id: 88, status: "Ended", season: 1, episodes: [newEpisode] }],
+      people: [],
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await visit();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(context.refreshSchedules).toHaveBeenCalledWith([88]);
+  expect(getEntries()).toMatchObject([
+    {
+      link: { href: "/shows/tmdb-88" },
+      description: "Season 1, episode 3 has aired.",
+      count: 1,
+    },
+  ]);
+  remove(getEntries()[0].id);
+  resetForTests();
+  act(() => root.render(null));
+  const show = tracked();
+  show.episodes.push({ ...show.episodes[0], ...newEpisode });
+  context.shows = [show];
+  await visit();
+  expect(getEntries()).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(context.refreshSchedules).toHaveBeenCalledTimes(1);
+});
+
+it("still compares saved dates offline and never requests a refresh after a failed check", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Error("Offline")));
+  await visit();
+  const show = tracked();
+  show.episodes[1].airDate = today;
+  context.shows = [show];
+  await visit();
+  expect(getEntries()[0].description).toBe("Season 1, episode 2 has aired.");
+  expect(context.refreshSchedules).not.toHaveBeenCalled();
+});
