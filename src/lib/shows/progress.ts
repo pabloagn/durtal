@@ -51,6 +51,18 @@ export interface Episode {
   number: number;
   airDate: string | null;
 }
+/** Bulk watches and progress use the same air-date and season boundary. */
+export function isAiredEpisode(
+  episode: Episode,
+  today: string,
+  includeSpecials = false,
+) {
+  return (
+    (includeSpecials || episode.season > 0) &&
+    !!episode.airDate &&
+    episode.airDate <= today
+  );
+}
 export interface Schedule {
   showId: string;
   ended: boolean;
@@ -76,7 +88,7 @@ export function progress(schedule: Schedule, log: WatchLog, today: string) {
   const regular = schedule.episodes
     .filter((e) => e.season > 0)
     .sort((a, b) => a.season - b.season || a.number - b.number);
-  const aired = regular.filter((e) => e.airDate && e.airDate <= today);
+  const aired = regular.filter((e) => isAiredEpisode(e, today));
   const remaining = aired.filter((e) => !viewed.has(e.id));
   const upcoming = regular
     .filter((e) => e.airDate && e.airDate > today && !viewed.has(e.id))

@@ -87,7 +87,16 @@ export interface Verdict {
   rating: number | null;
   review: string;
 }
+export interface ArtworkFrame {
+  x: number;
+  y: number;
+  zoom: number;
+}
 export interface Show extends ShowData {
+  defaultPoster?: string | null;
+  defaultBackdrop?: string | null;
+  posterFrame?: ArtworkFrame;
+  backdropFrame?: ArtworkFrame;
   workId: string;
   slug: string;
   archived: boolean;
@@ -117,6 +126,7 @@ export type ShowAction =
   | { type: "add"; id: number; shelf?: Shelf }
   | { type: "sync" | "refresh" | "archive" | "restore" | "delete"; id: number }
   | { type: "shelf"; id: number; shelf: Shelf }
+  | { type: "watchAll"; id: number }
   | {
       type: "watch";
       id: number;
@@ -125,7 +135,12 @@ export type ShowAction =
       repeat?: boolean;
     }
   | { type: "history"; id: number; events: WatchLog["events"] }
-  | { type: "undo"; id: number; eventIds: string[] }
+  | {
+      type: "undo";
+      id: number;
+      eventIds: string[];
+      quick?: { requestId: string; revision: number };
+    }
   | {
       type: "review";
       id: number;
@@ -146,6 +161,8 @@ export type ShowAction =
       newCollection?: string;
       poster?: string | null;
       backdrop?: string | null;
+      posterFrame?: ArtworkFrame | null;
+      backdropFrame?: ArtworkFrame | null;
     }
   | { type: "collection"; id: number; name: string };
 export interface ShowLibrary {
@@ -155,6 +172,15 @@ export interface ShowLibrary {
 }
 
 export interface Personal {
+  /** Server-only, valid until the next revision. Omitted from backups. */
+  quickUndo?: {
+    requestId: string;
+    shelf: WatchLog["shelf"];
+    archived: boolean;
+    previousCount: number;
+  };
+  posterFrame?: ArtworkFrame;
+  backdropFrame?: ArtworkFrame;
   log: WatchLog;
   reviews: Record<string, Verdict>;
   ratings: Show["ratings"];

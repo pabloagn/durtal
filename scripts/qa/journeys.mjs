@@ -1589,12 +1589,25 @@ async function showsJourney() {
       await waitFor(`location.pathname === "${target}" && document.querySelector('button[aria-label^="Mark Mr Inbetween S"]')`, "the next episode");
     }],
     ["watch and undo", async () => {
-      await click("Mark watched", "document.querySelector('main')");
+      await click("Mark episode watched", "document.querySelector('main')");
       await waitFor(`document.querySelector('[data-sonner-toast] button') && document.querySelector("main").innerText.includes("1 of ")`, "the first episode to be watched");
       await click("Undo", "document.querySelector('[data-sonner-toast]')");
       await waitFor('document.querySelector("main").innerText.includes("0 of ")', "Undo to restore the queue");
       const s = await evaluate(fixture);
       if (s.log.events.length) throw new Error("Undo did not persist");
+    }],
+    ["finish from search and undo", async () => {
+      await open("/shows?q=Mr%20Inbetween");
+      const result = 'button[aria-label="Mark Mr Inbetween as watched"]';
+      await waitFor(`document.querySelector('main ${result}')`, "the quick watch action");
+      await click("Mark Mr Inbetween as watched", "document.querySelector('main')");
+      await waitFor(`document.querySelector('[data-sonner-toast]')?.innerText.includes("Completed")`, "the completed series");
+      const done = await evaluate(fixture);
+      if (!done.aired || done.count !== done.aired || done.statusLabel !== "finished") throw new Error("Aired episodes were not completed");
+      await click("Undo", "document.querySelector('[data-sonner-toast]')");
+      await waitFor(`document.querySelector('main ${result}')`, "the restored result");
+      const restored = await evaluate(fixture);
+      if (restored.log.events.length || restored.statusLabel !== "planned") throw new Error("Quick watch did not restore the watchlist");
     }],
     ["watchlist after reload", async () => {
       await open("/shows?view=watchlist");

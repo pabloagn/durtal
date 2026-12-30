@@ -15,6 +15,7 @@ import {
   COVER_CHIP_TONE,
 } from "@/components/books/cover-chip";
 import { showImage } from "@/lib/shows/image";
+import { artworkStyle } from "@/lib/shows/artwork";
 import type { Hit, Show } from "@/lib/shows/types";
 import {
   AddShow,
@@ -28,6 +29,7 @@ import {
   titleFor,
 } from "./common";
 import { useShows } from "./provider";
+import { WatchAll } from "./watch-all";
 
 export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
   const inLibrary = saved && !saved.archived;
@@ -67,19 +69,20 @@ export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
           }
           action={inLibrary ? <Star show={saved} /> : undefined}
         />
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col items-start gap-1">
           {inLibrary ? (
-            <>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-micro text-fg-secondary">
                 {saved.aired ? saved.count + " / " + saved.aired : saved.status}
               </span>
               {saved.rating && <RatingStars value={saved.rating} />}
-            </>
+            </div>
           ) : (
-            <div className="relative z-20">
+            <div className="relative z-20 w-full [&>button]:w-full">
               <AddShow compact hit={hit} restore={saved?.archived} />
             </div>
           )}
+          <WatchAll compact inCard hit={hit} saved={saved} />
         </div>
       </div>
     </article>
@@ -130,10 +133,13 @@ export function NextCard({
   if (!next) return null;
   const hide =
     settings.spoilers && !show.log.events.some((e) => e.episodeId === next.id);
-  const src = showImage(
-    (!hide && next.still) || show.backdrop || show.poster,
-    "wide",
-  );
+  const still = !hide && next.still;
+  const src = showImage(still || show.backdrop || show.poster, "wide");
+  const style = still
+    ? { objectPosition: "center 34%" }
+    : show.backdrop
+      ? artworkStyle("backdrop", show.backdropFrame)
+      : artworkStyle("poster", show.posterFrame);
   return (
     <article
       className={
@@ -144,8 +150,8 @@ export function NextCard({
       <div
         className={
           lead
-            ? "absolute inset-0 -z-10"
-            : "relative aspect-video bg-bg-tertiary"
+            ? "absolute inset-0 -z-10 overflow-hidden"
+            : "relative aspect-video overflow-hidden bg-bg-tertiary"
         }
       >
         {src && (
@@ -154,7 +160,8 @@ export function NextCard({
             alt=""
             fallback={null}
             loading={lead ? "eager" : "lazy"}
-            className="absolute inset-0 h-full w-full object-cover object-[center_34%]"
+            className="absolute inset-0 h-full w-full object-cover"
+            style={style}
           />
         )}
         {lead && (

@@ -30,6 +30,8 @@ export interface QuickSearchWork {
   cover: string | null;
   /** Optional shared availability projection; populated by the catalogue adapter. */
   ebook?: WorkEbookDTO | null;
+  /** The global search action needs only the ID and optimistic revision. */
+  show?: { id: number; revision: number };
 }
 export interface QuickSearchResult {
   /** The best matches of each collection, best first within each */
@@ -125,6 +127,8 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
     year: number | null;
     creators: string[] | null;
     cover: string | null;
+    tv_id: number | null;
+    tv_revision: number | null;
   }>(
     await db.execute(sql`with h as materialized (
         select w.id, ${workHaystack} as hay from works w
@@ -137,8 +141,10 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
         from h join works w on w.id = h.id
         where ${match}
       )
-      select f.id, f.kind, f.slug, f.title, f.year, ${workCreators(sql`f`)} as creators, ${workCover(sql`f`)} as cover
-      from found f where f.n <= ${PER_KIND}
+      select f.id, f.kind, f.slug, f.title, f.year, ${workCreators(sql`f`)} as creators, ${workCover(sql`f`)} as cover,
+        tv.tmdb_id as tv_id, tv.revision as tv_revision
+      from found f left join show_details tv on f.kind = 'show' and tv.work_id = f.id and not tv.archived
+      where f.n <= ${PER_KIND}
       order by array_position(array[${list}]::text[], f.kind::text), f.n`),
   );
   return rows.map((row) => ({
@@ -149,6 +155,7 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
     year: row.year,
     creators: row.creators ?? [],
     cover: row.cover,
+    ...(row.tv_id && row.tv_revision ? { show: { id: row.tv_id, revision: row.tv_revision } } : {}),
   }));
 }
 

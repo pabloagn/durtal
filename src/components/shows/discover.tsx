@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/button";
 import { normalizeSearchText } from "@/lib/utils/search-text";
 import type { ShowSearch } from "@/lib/shows/types";
 import { useShows } from "./provider";
-import { Portrait, LoadError, LoadingShows, useLookup } from "./common";
+import { LoadError, LoadingShows, useLookup } from "./common";
 import { ShowShelf } from "./cards";
 import { ShowPerson } from "./person";
+import { PersonCard } from "./person-card";
 
 export function SearchField({
   value,
@@ -77,6 +78,15 @@ export function Discover({
   const [text, setText] = useState(initial);
   const [page, setPage] = useState(1);
   const [person, setPerson] = useState<number | null>(null);
+  // The palette can navigate straight from one search to another without
+  // remounting Discover. Keep the input mounted so typing retains focus.
+  const [lastQuery, setLastQuery] = useState(initial);
+  if (lastQuery !== initial) {
+    setLastQuery(initial);
+    setText(initial);
+    setPage(1);
+    setPerson(null);
+  }
   const query = text.trim();
   const { data, error, retry } = useLookup<ShowSearch>(
     "/api/shows/search?page=" +
@@ -117,8 +127,10 @@ export function Discover({
           setText(v);
           setPage(1);
           const url = new URL(location.href);
-          if (v.trim()) url.searchParams.set("q", v);
+          if (v) url.searchParams.set("q", v);
           else url.searchParams.delete("q");
+          // Keep the discovery view when clearing a palette search (/shows?q=…).
+          url.searchParams.set("view", "discover");
           url.searchParams.delete("focus");
           window.history.replaceState(null, "", url);
         }}
@@ -139,19 +151,13 @@ export function Discover({
       {data?.people.length ? (
         <HorizontalCarousel title="People">
           {data.people.map((p) => (
-            <button
+            <PersonCard
               key={p.id}
+              name={p.title}
+              photo={p.poster}
+              roles={p.job}
               onClick={() => setPerson(p.id)}
-              className="w-28 shrink-0 snap-start rounded-sm text-left transition-colors hover:text-accent-primary"
-            >
-              <Portrait photo={p.poster} name={p.title} />
-              <span className="mt-2 block text-xs [overflow-wrap:anywhere]">
-                {p.title}
-              </span>
-              <span className="block text-micro text-fg-secondary">
-                {p.job}
-              </span>
-            </button>
+            />
           ))}
         </HorizontalCarousel>
       ) : null}

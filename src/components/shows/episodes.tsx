@@ -27,32 +27,31 @@ import { code, currentEvents, displayDate, titleFor } from "./common";
 import { ReviewEditor, type ReviewTarget } from "./editors";
 import { Credits } from "./credits";
 import { watchSelection, type Range } from "./watch-selection";
+import {
+  seasonChoices,
+  seasonLabel,
+  SeasonPicker,
+  seasonProgress,
+} from "./season-picker";
 
-const seasonLabel = (n: number) => (n ? "Season " + n : "Specials");
-const seasonOptions = (show: Show) =>
-  show.seasons.map((s) => ({
-    value: String(s.number),
-    label: seasonLabel(s.number),
-  }));
 const total = (n: number) => n + " " + (n === 1 ? "episode" : "episodes");
 
 export function Episodes({ show }: { show: Show }) {
   const { settings, today, busy, act } = useShows();
   const requested = useSearchParams().get("episode");
   const fromLink = show.episodes.find((e) => e.id === requested);
+  const events = currentEvents(show);
+  const byEpisode = new Map(events.map((event) => [event.episodeId, event]));
+  const seasons = seasonChoices(show, today, byEpisode);
   const [selected, setSelected] = useState(
-    fromLink?.season ??
-      show.next?.season ??
-      show.seasons.find((s) => s.number)?.number ??
-      0,
+    fromLink?.season ?? show.next?.season ?? seasons[0]?.number,
   );
   const [details, setDetails] = useState(fromLink?.id);
   const [bulk, setBulk] = useState(false);
   const [reveal, setReveal] = useState(false);
   const [review, setReview] = useState<ReviewTarget>();
   const [limit, setLimit] = useState(50);
-  const season =
-    show.seasons.find((s) => s.number === selected) ?? show.seasons[0];
+  const season = seasons.find((s) => s.number === selected) ?? seasons[0];
   if (!season)
     return (
       <p className="text-sm text-fg-secondary">
@@ -60,44 +59,31 @@ export function Episodes({ show }: { show: Show }) {
       </p>
     );
   const list = show.episodes.filter((e) => e.season === season.number);
-  const events = currentEvents(show);
-  const byEpisode = new Map(events.map((event) => [event.episodeId, event]));
   const seen = new Set(show.log.events.map((event) => event.episodeId));
   const hidden = (ep: ShowEpisode) =>
     settings.spoilers && !reveal && !seen.has(ep.id);
   const episode = show.episodes.find((e) => e.id === details);
   const seasonKey = "season:" + season.id;
   const target = { key: seasonKey, label: seasonLabel(season.number) };
-  const interval = list.filter((ep) => ep.airDate && ep.airDate <= today);
   const scores = list.flatMap(
     (ep) => show.reviews["episode:" + ep.id]?.rating ?? [],
   );
   const rating = show.reviews[seasonKey];
-  const seasonSeen = interval.filter((e) => byEpisode.has(e.id)).length;
   const Icon = reveal ? EyeOff : Eye;
   return (
     <section id="episodes" className="scroll-mt-20">
-      <SectionHeading
-        title="Episodes"
-        action={
-          <Select
-            compact
-            ariaLabel="Season"
-            options={seasonOptions(show)}
-            value={String(season.number)}
-            onChange={(e) => {
-              setSelected(Number(e.target.value));
-              setLimit(50);
-              setReveal(false);
-            }}
-          />
-        }
+      <SeasonPicker
+        seasons={seasons}
+        value={season.number}
+        onChange={(number) => {
+          setSelected(number);
+          setLimit(50);
+          setReveal(false);
+        }}
       />
-      <div className="mb-3 space-y-3">
+      <div className="mb-3 mt-3 space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-secondary">
-          <span>
-            {seasonSeen} / {interval.length} aired episodes watched
-          </span>
+          <span>{seasonProgress(season)}</span>
           {rating?.rating && <RatingStars value={rating.rating} />}
           {scores.length > 0 && (
             <span>
@@ -117,15 +103,18 @@ export function Episodes({ show }: { show: Show }) {
           <Button size="sm" variant="ghost" onClick={() => setReview(target)}>
             {rating ? "Edit season review" : "Rate season"}
           </Button>
-          {settings.spoilers && (
+          {settings.spoilers && list.some((ep) => !seen.has(ep.id)) && (
             <Button
               size="sm"
               variant="ghost"
               aria-pressed={reveal}
+              aria-description="Spoilers for unwatched episodes in this season"
               onClick={() => setReveal((v) => !v)}
             >
               <Icon strokeWidth={1.5} />
-              {reveal ? "Hide spoilers" : "Reveal spoilers"}
+              {reveal
+                ? "Hide titles & thumbnails"
+                : "Reveal titles & thumbnails"}
             </Button>
           )}
         </div>
@@ -164,7 +153,7 @@ export function Episodes({ show }: { show: Show }) {
                 aria-label={"View " + code(ep) + " · " + title}
                 onClick={() => setDetails(ep.id)}
               >
-                <div className="relative flex aspect-video w-16 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-bg-tertiary font-mono text-xs text-fg-secondary sm:w-28">
+                <div className="relative flex aspect-video w-20 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-bg-tertiary font-mono text-xs text-fg-secondary min-[390px]:w-24 sm:w-28">
                   {src ? (
                     <FadeImage
                       key={src}
@@ -479,11 +468,11 @@ function WatchDialog({
               ]}
             />
             {range === "season" && (
-              <Select
-                label="Season"
-                value={String(which)}
-                options={seasonOptions(show)}
-                onChange={(e) => setWhich(Number(e.target.value))}
+              <SeasonPicker
+                bulk
+                seasons={seasonChoices(show, today, seen)}
+                value={which}
+                onChange={setWhich}
               />
             )}
             {range === "through" && (

@@ -1,3 +1,4 @@
+import { isAiredEpisode } from "@/lib/shows/progress";
 import type { ShowEpisode } from "@/lib/shows/types";
 
 export type Range = "all" | "season" | "through" | "pick";
@@ -13,12 +14,13 @@ export function watchSelection(
   through: string,
   picked: Set<string>,
 ) {
+  const includeSpecials = range === "season" || range === "pick";
   const boundary = episodes.find((ep) => ep.id === through);
   return episodes.filter((ep) => {
-    if (seen.has(ep.id) || !ep.airDate || ep.airDate > today) return false;
+    if (seen.has(ep.id) || !isAiredEpisode(ep, today, includeSpecials))
+      return false;
     if (range === "pick") return picked.has(ep.id);
     if (range === "season") return ep.season === season;
-    if (ep.season === 0) return false;
     if (range === "all") return true;
     return (
       boundary &&

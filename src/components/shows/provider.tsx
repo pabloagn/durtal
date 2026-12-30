@@ -12,7 +12,7 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { readerUuid as requestUuid } from "@/lib/reader/uuid";
 import { toast } from "@/lib/notifications/toast";
-import { countLabel } from "@/lib/utils/format";
+import { writeShow, notifyWatch } from "./save";
 import type {
   Show,
   ShowAction,
@@ -118,11 +118,13 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     const resync = () => {
       if (!document.hidden && !writing.current) void reload();
     };
+    window.addEventListener("durtal:shows-changed", resync);
     document.addEventListener("visibilitychange", resync);
     const timer = setInterval(resync, 30 * 60 * 1000);
     return () => {
       invalidate();
       clearInterval(timer);
+      window.removeEventListener("durtal:shows-changed", resync);
       document.removeEventListener("visibilitychange", resync);
     };
   }, [reload]);
@@ -191,19 +193,12 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       const start = current.current;
       const old = start.shows.find((s) => s.id === action.id);
-      const requestId = requestUuid();
       try {
-        const response = await fetch("/api/shows/library", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, revision: old?.revision, requestId }),
-        });
-        if (!response.ok) {
-          const message = (await response.json().catch(() => null))?.error;
-          if (response.status === 409) await latestReload.current();
-          throw new Error(message || "Couldn’t save. Reload and try again.");
-        }
-        const result: ShowLibrary = await response.json();
+        const { result, requestId } = await writeShow(
+          action,
+          old?.revision,
+          latestReload.current,
+        );
         const show = result.shows[0] ?? null;
         version.current++;
         update({
@@ -214,39 +209,30 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
           ],
         });
         if (latestReload.current !== reload) void latestReload.current();
-        if (action.type === "watch" && show) {
-          const added = show.log.events
-            .filter((e) => e.id.startsWith(requestId + "-"))
-            .map((e) => e.id);
-          if (added.length)
-            toast.success(
-              show.title +
-                " · " +
-                countLabel(added.length, "episode") +
-                " watched",
-              {
-                action: {
-                  label: "Undo",
-                  onClick: () => {
-                    void saveAction({
-                      type: "undo",
-                      id: action.id,
-                      eventIds: added,
-                    }).catch(() => {});
-                  },
-                },
-              },
-            );
+        if ((action.type === "watch" || action.type === "watchAll") && show) {
+          notifyWatch(
+            show,
+            requestId,
+            old?.revision,
+            action.type === "watchAll",
+            (undo) => {
+              void saveAction(undo).catch(() => {});
+            },
+          );
         } else if (action.type === "add" && show)
           toast.success(
             show.statusLabel === "planned"
               ? "Added to watchlist"
               : "Added to your shows",
           );
-        else if (action.type === "undo") toast.success("Viewing removed");
+        else if (action.type === "undo")
+          toast.success(
+            action.quick ? "Watch history restored" : "Viewing removed",
+          );
         if (
           [
             "add",
+            "watchAll",
             "restore",
             "archive",
             "delete",
@@ -254,7 +240,8 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
             "collection",
             "edit",
             "import",
-          ].includes(action.type)
+          ].includes(action.type) ||
+          (action.type === "undo" && action.quick)
         )
           router.refresh();
         return show;

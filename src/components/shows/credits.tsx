@@ -12,6 +12,7 @@ import type { ShowCredit } from "@/lib/shows/types";
 import { Portrait } from "./common";
 import { SearchField } from "./discover";
 import { ShowPerson } from "./person";
+import { PersonCard } from "./person-card";
 
 type CreditProps = { credits: ShowCredit[]; title?: string };
 const isActor = (c: ShowCredit) => c.job === "Actor" || c.job === "Guest Star";
@@ -43,19 +44,13 @@ export function Credits({
       {people.length > 0 && (
         <HorizontalCarousel title={title}>
           {people.slice(0, 12).map(({ person: p, roles }) => (
-            <button
+            <PersonCard
               key={p.id}
-              className="w-28 shrink-0 snap-start rounded-sm text-left hover:text-accent-primary"
+              name={p.name}
+              photo={p.photo}
+              roles={[...roles].join(" · ")}
               onClick={() => setPerson(p.id)}
-            >
-              <Portrait name={p.name} photo={p.photo} />
-              <span className="mt-2 block text-sm [overflow-wrap:anywhere]">
-                {p.name}
-              </span>
-              <span className="mt-0.5 line-clamp-2 text-xs text-fg-secondary [overflow-wrap:anywhere]">
-                {[...roles].join(" · ")}
-              </span>
-            </button>
+            />
           ))}
         </HorizontalCarousel>
       )}

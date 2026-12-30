@@ -6,6 +6,7 @@ import { SectionHeading } from "@/components/shared/section-heading";
 import { Prose } from "@/components/shared/prose";
 import { Button, buttonClass } from "@/components/ui/button";
 import { useShows } from "./provider";
+import { WatchAll } from "./watch-all";
 import {
   Portrait,
   Poster,
@@ -144,11 +145,13 @@ export function ShowPerson({
             )}
             <ul className="divide-y divide-glass-border">
               {credits.slice(0, limit).map((hit) => {
-                const saved = !film && shows.find((s) => s.id === hit.id);
+                const saved = film
+                  ? undefined
+                  : shows.find((s) => s.id === hit.id);
                 const title = (
                   <>
                     <div className="w-10 shrink-0">
-                      <Poster hit={hit} />
+                      <Poster hit={saved ?? hit} />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm text-fg-primary [overflow-wrap:anywhere]">
@@ -165,7 +168,7 @@ export function ShowPerson({
                 return (
                   <li
                     key={hit.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-2"
+                    className="grid min-w-0 grid-cols-1 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3"
                   >
                     {film ? (
                       <a
@@ -185,8 +188,13 @@ export function ShowPerson({
                         {title}
                       </Link>
                     )}
-                    {!film && (!saved || saved.archived) && (
-                      <AddShow compact hit={hit} restore={!!saved} />
+                    {!film && (
+                      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                        {(!saved || saved.archived) && (
+                          <AddShow compact hit={hit} restore={!!saved} />
+                        )}
+                        <WatchAll compact hit={hit} saved={saved} />
+                      </div>
                     )}
                   </li>
                 );

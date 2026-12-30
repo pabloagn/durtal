@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { RATING_SCHEMA } from "@/lib/validations/helpers";
-import { currentEvents, progress, watchLogSchema } from "./progress";
+import {
+  currentEvents,
+  isAiredEpisode,
+  progress,
+  watchLogSchema,
+} from "./progress";
 import { imagePath } from "./image";
 import type { Personal, Show, ShowData, ShowAction, Shelf } from "./types";
 
@@ -16,6 +21,12 @@ const path = z
   .refine((p) => !!imagePath(p))
   .nullable();
 const id = z.number().int().positive().max(2147483647);
+const position = z.number().min(0).max(100);
+const frame = z.strictObject({
+  x: position,
+  y: position,
+  zoom: z.number().min(1).max(3),
+});
 const shelf = z.enum([
   "planned",
   "watching",
@@ -44,6 +55,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   simple,
   z.strictObject({ type: z.literal("add"), id, shelf: shelf.optional() }),
   z.strictObject({ type: z.literal("shelf"), id, shelf }),
+  z.strictObject({ type: z.literal("watchAll"), id }),
   z.strictObject({
     type: z.literal("watch"),
     id,
@@ -65,7 +77,14 @@ export const commandSchema = z.discriminatedUnion("type", [
       .min(1)
       .max(30000),
   }),
-  z.strictObject({ type: z.literal("undo"), id, eventIds: ids }),
+  z
+    .strictObject({
+      type: z.literal("undo"),
+      id,
+      eventIds: ids.or(z.tuple([])),
+      quick: z.strictObject({ requestId: z.uuid(), revision: id }).optional(),
+    })
+    .refine((undo) => undo.eventIds.length > 0 || !!undo.quick),
   verdict.extend({ type: z.literal("review"), id, key }),
   z.strictObject({
     type: z.literal("collection"),
@@ -80,6 +99,8 @@ export const commandSchema = z.discriminatedUnion("type", [
     notes: text(10000).optional(),
     poster: path.optional(),
     backdrop: path.optional(),
+    posterFrame: frame.nullish(),
+    backdropFrame: frame.nullish(),
     tags: tags.optional(),
     newCollection: z.string().trim().min(1).max(120).optional(),
     collectionIds: z.array(z.uuid()).max(500).optional(),
@@ -105,6 +126,8 @@ export const backupSchema = z.strictObject({
     ratings: z.array(z.strictObject({ key, rating, at: z.iso.datetime() })),
     poster: path.optional(),
     backdrop: path.optional(),
+    posterFrame: frame.optional(),
+    backdropFrame: frame.optional(),
   }),
 });
 export type Backup = z.infer<typeof backupSchema>;
@@ -195,6 +218,7 @@ export function change(
   now: string,
 ) {
   const p = structuredClone(prior);
+  delete p.quickUndo;
   const log = p.log;
   switch (action.type) {
     case "shelf":
@@ -214,20 +238,36 @@ export function change(
         }
       }
       break;
+    case "watchAll":
     case "watch": {
-      if (action.date && action.date > today)
+      const { episodeIds, date, repeat } =
+        action.type === "watch"
+          ? action
+          : {
+              episodeIds: data.episodes
+                .filter((e) => isAiredEpisode(e, today))
+                .map((e) => e.id),
+              date: null,
+              repeat: false,
+            };
+      if (action.type === "watchAll") {
+        if (!episodeIds.length)
+          throw new ShowError("No regular episodes have aired yet.");
+        // Resume pauses and drops without starting a new rewatch cycle.
+        log.shelf = "watching";
+      }
+      if (date && date > today)
         throw new ShowError("Choose today or an earlier date.");
       const seen = new Set(currentEvents(p).map((e) => e.episodeId));
       const episodes = new Map(data.episodes.map((e) => [e.id, e]));
       const existing = new Set(log.events.map((e) => e.id));
-      for (const episodeId of new Set(action.episodeIds)) {
+      for (const episodeId of new Set(episodeIds)) {
         const episode = episodes.get(episodeId);
         if (!episode || (episode.airDate && episode.airDate > today))
           throw new ShowError("Choose an episode that has aired.");
         const id = requestId + "-" + episodeId;
-        if (existing.has(id) || (!action.repeat && seen.has(episodeId)))
-          continue;
-        log.events.push({ id, episodeId, watchedOn: action.date });
+        if (existing.has(id) || (!repeat && seen.has(episodeId))) continue;
+        log.events.push({ id, episodeId, watchedOn: date });
         if (p.rewatching) (p.cycleEventIds ??= []).push(id);
       }
       break;
@@ -251,6 +291,24 @@ export function change(
     }
     case "undo": {
       const remove = new Set(action.eventIds);
+      if (action.quick) {
+        const priorBatch = prior.quickUndo;
+        // A quick watch only appends events. Never restore the old shelf for
+        // a partial batch, an unrelated viewing or an expired action.
+        if (
+          !priorBatch ||
+          priorBatch.requestId !== action.quick.requestId ||
+          remove.size !== action.eventIds.length ||
+          log.events.length - priorBatch.previousCount !== remove.size ||
+          !log.events
+            .slice(priorBatch.previousCount)
+            .every((e) => remove.has(e.id))
+        )
+          throw new ShowError(
+            "This watch action changed. Reload before undoing.",
+          );
+        log.shelf = priorBatch.shelf;
+      }
       log.events = log.events.filter((e) => !remove.has(e.id));
       p.cycleEventIds = p.cycleEventIds?.filter((e) => !remove.has(e));
       break;
@@ -280,6 +338,17 @@ export function change(
     case "edit":
       for (const field of ["poster", "backdrop"] as const) {
         const value = action[field];
+        const key = field === "poster" ? "posterFrame" : "backdropFrame";
+        const crop = action[key];
+        // A frame belongs to one picture. Choosing a different picture
+        // clears its old crop unless the editor supplied a new one.
+        if (crop) p[key] = crop;
+        else if (
+          crop === null ||
+          (value !== undefined &&
+            (value ?? data[field]) !== (p[field] ?? data[field]))
+        )
+          delete p[key];
         if (value === undefined) continue;
         if (
           value &&
@@ -331,6 +400,8 @@ export function backupOf(
       reviews,
       ratings,
       cycleEventIds,
+      posterFrame: show.posterFrame,
+      backdropFrame: show.backdropFrame,
       poster,
       backdrop,
     },

@@ -5,6 +5,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { ShowRegion } from "./common";
+import { ShowAttribution } from "./attribution";
 import { Switch } from "@/components/ui/switch";
 import { SectionHeading } from "@/components/shared/section-heading";
 import type { ShowSettings } from "@/lib/shows/types";
@@ -88,6 +89,10 @@ export function ShowPreferences() {
               </div>
             </section>
             <Transfer />
+            <section>
+              <SectionHeading title="Credits" />
+              <ShowAttribution />
+            </section>
           </div>
           <DialogFooter>
             <Button variant="primary" onClick={() => setOpen(false)}>

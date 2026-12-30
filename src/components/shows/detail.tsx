@@ -35,6 +35,7 @@ import { MARKS } from "@/lib/constants/marks";
 import { toast } from "@/lib/notifications/toast";
 import { countLabel } from "@/lib/utils/format";
 import { showImage } from "@/lib/shows/image";
+import { artworkStyle } from "@/lib/shows/artwork";
 import type { ShowData, Show, Shelf } from "@/lib/shows/types";
 import { useShows } from "./provider";
 import {
@@ -53,6 +54,7 @@ import {
 } from "./common";
 import { ReviewEditor, ArtPicker, Organise, RemoveShow } from "./editors";
 import { ShowShelf } from "./cards";
+import { WatchAll } from "./watch-all";
 import { Episodes } from "./episodes";
 import { Credits } from "./credits";
 
@@ -115,15 +117,27 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
   }
   return (
     <article className="mb-10 min-w-0">
-      <header className="mb-8">
+      <header className="relative mb-8 [--hero-height:clamp(10rem,28vw,21rem)]">
+        {!backdrop && (editor === "poster" || editor === "backdrop") && (
+          // Measure the future banner even when choosing a first-ever backdrop.
+          <div
+            data-show-hero
+            aria-hidden
+            className="invisible absolute inset-x-0 top-0 h-(--hero-height)"
+          />
+        )}
         {backdrop && (
-          <div className="relative isolate h-[clamp(10rem,28vw,21rem)] overflow-hidden rounded-t-sm bg-bg-secondary">
+          <div
+            data-show-hero
+            className="relative isolate h-(--hero-height) overflow-hidden rounded-t-sm bg-bg-secondary"
+          >
             <FadeImage
               key={backdrop}
               src={backdrop}
               alt=""
               loading="eager"
-              className="absolute inset-0 -z-20 size-full object-cover object-[center_33%]"
+              className="absolute inset-0 -z-20 size-full object-cover"
+              style={artworkStyle("backdrop", saved?.backdropFrame)}
               fallback={null}
             />
             <div className="absolute inset-0 -z-10 bg-linear-to-t from-bg-primary via-bg-primary/20 to-transparent" />
@@ -146,7 +160,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
               (backdrop ? "-mt-12 sm:-mt-24 sm:ml-5" : "")
             }
           >
-            <Poster hit={data} eager />
+            <Poster hit={saved ?? data} eager />
             {active && (
               <button
                 aria-label="Change poster"
@@ -217,6 +231,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
             {active ? (
               <>
                 <StatusPicker show={active} />
+                <WatchAll hit={active} saved={active} />
                 <Button onClick={() => setEditor("organise")}>
                   <FolderPlus strokeWidth={1.5} />
                   Organise
@@ -226,6 +241,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
               <>
                 <AddShow hit={data} restore={saved?.archived} />
                 {!saved && <AddShow hit={data} start />}
+                <WatchAll hit={data} saved={saved} />
                 {saved?.archived && (
                   <Button variant="danger" onClick={() => setEditor("remove")}>
                     Delete permanently

@@ -3,10 +3,7 @@ import Image from "next/image";
 /** Official unmodified wordmark from themoviedb.org/about/logos-attribution. */
 export function ShowAttribution() {
   return (
-    <footer
-      aria-label="Credits"
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle py-4 text-xs text-fg-secondary"
-    >
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 text-xs text-fg-secondary">
       <a
         href="https://www.themoviedb.org/"
         target="_blank"
@@ -37,6 +34,6 @@ export function ShowAttribution() {
         </a>
         .
       </span>
-    </footer>
+    </div>
   );
 }

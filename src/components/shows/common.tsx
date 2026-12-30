@@ -13,6 +13,7 @@ import { Monogram } from "@/components/shared/no-photo";
 import { formatMarkDate } from "@/components/books/mark-toggle";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { showImage } from "@/lib/shows/image";
+import { artworkStyle } from "@/lib/shows/artwork";
 import type { Hit, Show, ShowEpisode, Status } from "@/lib/shows/types";
 import { useShows } from "./provider";
 
@@ -112,7 +113,13 @@ export function LoadError({
     />
   );
 }
-export function Poster({ hit, eager = false }: { hit: Hit; eager?: boolean }) {
+export function Poster({
+  hit,
+  eager = false,
+}: {
+  hit: Hit & Pick<Show, "posterFrame">;
+  eager?: boolean;
+}) {
   const fallback = (
     <span className={"absolute inset-0 " + COVER_BLANK}>
       <CoverLetter title={hit.title} />
@@ -126,7 +133,8 @@ export function Poster({ hit, eager = false }: { hit: Hit; eager?: boolean }) {
           key={src}
           src={src}
           alt=""
-          className="protected-image absolute inset-0 h-full w-full object-contain"
+          className="protected-image absolute inset-0 h-full w-full object-cover"
+          style={artworkStyle("poster", hit.posterFrame)}
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           fallback={fallback}
@@ -286,7 +294,7 @@ export function WatchNext({ show }: { show: Show }) {
       aria-label={"Mark " + show.title + " " + code(next) + " watched"}
     >
       <Check strokeWidth={1.5} />
-      Mark watched
+      Mark episode watched
     </Button>
   );
 }

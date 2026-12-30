@@ -77,7 +77,7 @@ describe.skipIf(!url)("command palette search pictures", () => {
     expect((await searchWorksForCollection("autre histoire", "show"))[0]?.workId).toBe(tv.id);
     const results = await quickSearch("Jules Porter");
     expect(results.works).toContainEqual(expect.objectContaining({
-      id: tv.id, kind: "show", href: "/shows/tmdb-902", year: 2022,
+      id: tv.id, kind: "show", href: "/shows/tmdb-902", year: 2022, show: { id: 902, revision: 1 },
       creators: ["Alex Reynolds"], cover: "tmdb:/saved.jpg",
     }));
     expect(results.people).toContainEqual(expect.objectContaining({

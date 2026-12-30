@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Plus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,11 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { RatingInput, RatingStars } from "@/components/shared/rating";
+import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { FadeImage } from "@/components/shared/fade-image";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { toast } from "@/lib/notifications/toast";
 import { showImage } from "@/lib/shows/image";
-import type { Show } from "@/lib/shows/types";
+import type { ArtworkFrame, Show, ShowAction } from "@/lib/shows/types";
+import { defaultFrame, sameFrame, type ArtKind } from "@/lib/shows/artwork";
+import { ArtworkPreview } from "./artwork-preview";
 import { useShows } from "./provider";
 import { displayDate } from "./common";
 
@@ -108,31 +111,69 @@ export function ReviewEditor({
   );
 }
 
+type ArtChoice = { path: string | null; frame: ArtworkFrame };
+
 export function ArtPicker({
   show,
   onClose,
   initial,
-}: EditorProps & { initial: "poster" | "backdrop" }) {
+}: EditorProps & { initial: ArtKind }) {
   const { act, busy } = useShows();
   const [kind, setKind] = useState(initial);
-  const [picked, setPicked] = useState<string | null>();
-  const paths = [
-    ...new Set(
-      [
-        show[kind],
-        ...(kind === "poster" ? show.posters : show.backdrops),
-      ].filter((p): p is string => !!p && !!showImage(p)),
-    ),
-  ];
-  async function choose(path: string | null) {
-    if (busy) return;
-    setPicked(path);
+  const [original] = useState<Record<ArtKind, ArtChoice>>(() => ({
+    poster: {
+      path: show.customPoster ?? null,
+      frame: show.posterFrame ?? defaultFrame("poster"),
+    },
+    backdrop: {
+      path: show.customBackdrop ?? null,
+      frame: show.backdropFrame ?? defaultFrame("backdrop"),
+    },
+  }));
+  const [draft, setDraft] = useState(original);
+  const fallback =
+    kind === "poster" ? show.defaultPoster : show.defaultBackdrop;
+  const defaultPath = fallback === undefined ? show[kind] : fallback;
+  const current = draft[kind].path ?? defaultPath;
+  const changes: Extract<ShowAction, { type: "edit" }> = {
+    type: "edit",
+    id: show.id,
+  };
+  let dirty = false;
+  for (const field of ["poster", "backdrop"] as const) {
+    const { path, frame } = draft[field];
+    const changedImage = original[field].path !== path;
+    if (changedImage) changes[field] = path;
+    if (changedImage || !sameFrame(original[field].frame, frame)) {
+      changes[`${field}Frame`] = sameFrame(frame, defaultFrame(field))
+        ? null
+        : frame;
+      dirty = true;
+    }
+  }
+  function update(choice: ArtChoice) {
+    setDraft((previous) => ({ ...previous, [kind]: choice }));
+  }
+  const choose = useCallback(
+    (path: string | null) => {
+      setDraft((previous) => ({
+        ...previous,
+        [kind]:
+          path === original[kind].path
+            ? original[kind]
+            : { path, frame: defaultFrame(kind) },
+      }));
+    },
+    [kind, original],
+  );
+  async function save() {
+    if (busy || !dirty) return;
     try {
-      await act({ type: "edit", id: show.id, [kind]: path });
-      toast.success(kind === "poster" ? "Poster changed" : "Backdrop changed");
+      await act(changes);
+      toast.success("Artwork saved");
       onClose();
     } catch {
-      setPicked(undefined);
+      // Leave the draft in place for a retry. The provider explains failures.
     }
   }
   return (
@@ -142,6 +183,8 @@ export function ArtPicker({
       description={show.title}
       className="max-w-4xl"
       onClose={onClose}
+      dirty={dirty}
+      onSave={save}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
@@ -156,64 +199,147 @@ export function ArtPicker({
         />
         <Button
           variant="ghost"
-          busy={busy && picked === null}
-          disabled={busy && picked !== null}
-          onClick={() => choose(null)}
+          size="sm"
+          className="ml-auto -mr-2.5"
+          disabled={
+            busy ||
+            (draft[kind].path === null &&
+              sameFrame(draft[kind].frame, defaultFrame(kind)))
+          }
+          onClick={() => update({ path: null, frame: defaultFrame(kind) })}
         >
           <RotateCcw strokeWidth={1.5} />
           Use default
         </Button>
       </div>
-      {paths.length ? (
-        <div
-          className={
-            kind === "poster"
-              ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,7rem),1fr))] gap-3"
-              : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3"
-          }
-        >
-          {paths.map((path, i) => {
-            const current = path === show[kind];
-            const label =
-              (current ? "Current " : "Choose ") + kind + " " + (i + 1);
-            return (
-              <button
-                key={path}
-                aria-label={label}
-                data-tooltip={label}
-                aria-pressed={current}
-                aria-disabled={busy}
-                onClick={() => (current ? onClose() : choose(path))}
-                className={
-                  "relative overflow-hidden rounded-sm bg-bg-tertiary transition-shadow hover:ring-2 hover:ring-accent-primary " +
-                  (kind === "poster" ? "aspect-[2/3]" : "aspect-video") +
-                  (current ? " ring-2 ring-action-fill" : "")
-                }
-              >
-                <FadeImage
-                  src={showImage(path, kind === "poster" ? "small" : "poster")}
-                  alt=""
-                  loading="lazy"
-                  className="h-full w-full object-contain"
-                  fallback={<span className="text-xs">Image unavailable</span>}
-                />
-                {(current || picked === path) && (
-                  <span className="glass-chip absolute right-2 top-2 rounded-sm p-1">
-                    <Check className="size-4" strokeWidth={1.5} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="text-xs text-fg-secondary">
-          TMDB has no {kind} alternatives yet.
-        </p>
+      {current && (
+        <ArtworkPreview
+          key={kind + current}
+          path={current}
+          kind={kind}
+          frame={draft[kind].frame}
+          disabled={busy}
+          onChange={(frame) => update({ ...draft[kind], frame })}
+        />
       )}
+      <ArtworkChoices
+        key={kind}
+        show={show}
+        kind={kind}
+        current={current}
+        defaultPath={defaultPath}
+        busy={busy}
+        choose={choose}
+      />
+      <DialogFooter>
+        <Button data-dismiss variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="primary" disabled={!dirty} busy={busy} onClick={save}>
+          Save artwork
+        </Button>
+      </DialogFooter>
     </Dialog>
   );
 }
+
+// A long-running series can have hundreds of posters. Keep them out of the
+// pointer-move and zoom-slider render path.
+const ArtworkChoices = memo(function ArtworkChoices({
+  show,
+  kind,
+  current,
+  defaultPath,
+  busy,
+  choose,
+}: {
+  show: Show;
+  kind: ArtKind;
+  current: string | null;
+  defaultPath: string | null;
+  busy: boolean;
+  choose: (path: string | null) => void;
+}) {
+  const paths = [
+    ...new Set(
+      [
+        show[kind],
+        defaultPath,
+        ...(kind === "poster" ? show.posters : show.backdrops),
+      ].filter((p): p is string => !!p && !!showImage(p)),
+    ),
+  ];
+  return paths.length > 0 && (paths.length > 1 || !defaultPath) ? (
+    <div className="mt-4">
+      <HorizontalCarousel
+        title={kind === "poster" ? "Posters" : "Backdrops"}
+        count={paths.length}
+        as="h3"
+      >
+        {paths.map((path, i) => {
+          const selected = path === current;
+          const label =
+            (selected ? "Current " : "Choose ") + kind + " " + (i + 1);
+          return (
+            <button
+              key={path}
+              aria-label={label}
+              data-tooltip={label}
+              aria-pressed={selected}
+              disabled={busy}
+              tabIndex={selected || (!current && i === 0) ? 0 : -1}
+              onKeyDown={(event) => {
+                const moves: Record<string, number> = {
+                  ArrowRight: i + 1,
+                  ArrowLeft: i - 1,
+                  Home: 0,
+                  End: paths.length - 1,
+                };
+                const next = moves[event.key];
+                if (typeof next !== "number") return;
+                event.preventDefault();
+                const row = event.currentTarget.parentElement;
+                const index = (next + paths.length) % paths.length;
+                row?.querySelectorAll("button")[index]?.focus();
+                if (paths[index] !== current)
+                  choose(paths[index] === defaultPath ? null : paths[index]);
+              }}
+              onClick={() => {
+                if (!selected) choose(path === defaultPath ? null : path);
+              }}
+              className={
+                "relative shrink-0 snap-start overflow-hidden rounded-sm bg-bg-tertiary transition-shadow hover:ring-2 hover:ring-accent-primary " +
+                (kind === "poster"
+                  ? "aspect-[2/3] w-16 sm:w-20"
+                  : "aspect-video w-36 sm:w-48") +
+                (selected ? " ring-2 ring-action-fill" : "")
+              }
+            >
+              <FadeImage
+                src={showImage(path, kind === "poster" ? "small" : "poster")}
+                alt=""
+                loading="lazy"
+                className="h-full w-full object-contain"
+                fallback={<span className="text-xs">Image unavailable</span>}
+              />
+              {selected && (
+                <span className="glass-chip absolute right-1 top-1 rounded-sm p-1">
+                  <Check className="size-4" strokeWidth={1.5} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </HorizontalCarousel>
+    </div>
+  ) : (
+    !current && (
+      <p className="text-xs text-fg-secondary">
+        TMDB has no {kind} alternatives yet.
+      </p>
+    )
+  );
+});
 
 export function Organise({ show, onClose }: EditorProps) {
   const { collections, shows, act, busy } = useShows();

@@ -24,7 +24,7 @@ import {
   ShowError,
   type RequestData,
 } from "./tracking";
-import type { Show, ShowData, ShowLibrary } from "./types";
+import type { Personal, Show, ShowData, ShowLibrary } from "./types";
 
 type Db = typeof db;
 function selectShows(d: Db, id?: number, detail = 0) {
@@ -63,7 +63,7 @@ type Row = Awaited<ReturnType<typeof selectShows>>[number];
 
 function present(row: Row, today: string, full: boolean): Show {
   const { personal, links, data, ...fields } = row;
-  const { log, ...fieldsOfViewer } = personal;
+  const { log, quickUndo: _quickUndo, ...fieldsOfViewer } = personal;
   const projected = measure(data, personal, today);
   const credits = full
     ? data.credits.map((c) =>
@@ -101,6 +101,8 @@ function present(row: Row, today: string, full: boolean): Show {
     credits,
     log: { ...log, showRating: row.rating },
     regions: Object.keys(data.providers),
+    defaultPoster: data.poster,
+    defaultBackdrop: data.backdrop,
     customPoster: personal.poster,
     customBackdrop: personal.backdrop,
     slug: row.slug ?? row.workId,
@@ -183,18 +185,38 @@ export async function saveShow(
   if (action.type === "import" && action.backup.id !== action.id)
     throw new ShowError("This backup belongs to a different show.");
   if (!row) {
-    if (action.type !== "add" && action.type !== "import")
+    if (
+      action.type !== "add" &&
+      action.type !== "import" &&
+      action.type !== "watchAll"
+    )
       throw new ShowError("Add this show first.");
+    if (action.type === "watchAll" && revision !== undefined)
+      throw new ShowError(
+        "This show changed elsewhere. Reload before editing.",
+      );
     const data = await load(action.id);
     if (data.id !== action.id)
       throw new ShowError("The returned show did not match.");
     const workId = randomUUID(),
       slug = "tmdb-" + action.id;
     const backup = action.type === "import" ? action.backup : undefined;
-    const personal = backup
+    const seed: Personal = backup
       ? structuredClone(backup.personal)
       : initial(workId, action.type === "add" ? action.shelf : undefined);
-    personal.log.showId = workId;
+    seed.log.showId = workId;
+    // Build the complete history before inserting any work or People rows.
+    const personal =
+      action.type === "watchAll"
+        ? change(data, seed, action, requestId, today, now.toISOString())
+        : seed;
+    if (action.type === "watchAll")
+      personal.quickUndo = {
+        requestId,
+        shelf: "watching",
+        archived: false,
+        previousCount: 0,
+      };
     checkHistory(data, personal, today);
     const lists = backup?.lists.length
       ? await db
@@ -254,9 +276,16 @@ export async function saveShow(
   if (action.type === "import")
     throw new ShowError("Already saved. Imports never overwrite a show.");
   if (action.type === "add" && !row.archived) return;
-  if (row.revision !== revision && action.type !== "add")
+  const quickUndo = action.type === "undo" ? action.quick : undefined;
+  if (
+    (row.revision !== revision && action.type !== "add") ||
+    (quickUndo && quickUndo.revision !== row.revision)
+  )
     throw new ShowError("This show changed elsewhere. Reload before editing.");
-  if (row.archived && !["restore", "add", "delete"].includes(action.type))
+  if (
+    row.archived &&
+    !["restore", "add", "watchAll", "delete"].includes(action.type)
+  )
     throw new ShowError("Restore this show first.");
   if (action.type === "delete" && !row.archived)
     throw new ShowError(
@@ -275,6 +304,20 @@ export async function saveShow(
   );
   if (data.id !== action.id)
     throw new ShowError("The returned show did not match.");
+  if (
+    action.type === "watchAll" &&
+    !row.archived &&
+    row.personal.log.shelf === personal.log.shelf &&
+    row.personal.log.events.length === personal.log.events.length
+  )
+    return;
+  if (action.type === "watchAll")
+    personal.quickUndo = {
+      requestId,
+      shelf: row.personal.log.shelf,
+      archived: row.archived,
+      previousCount: row.personal.log.events.length,
+    };
   if (action.type === "sync") {
     const episodes = new Set(data.episodes.map((e) => e.id)),
       seasons = new Set(data.seasons.map((s) => s.id));
@@ -343,7 +386,9 @@ export async function saveShow(
         .set({
           personal,
           revision: row.revision + 1,
-          archived: action.type === "archive",
+          archived: quickUndo
+            ? row.personal.quickUndo?.archived
+            : action.type === "archive",
           data: refresh ? data : undefined,
         })
         .where(eq(showDetails.workId, workId)),
