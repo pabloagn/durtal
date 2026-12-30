@@ -30,7 +30,7 @@ interface WorkDomain {
 }
 
 /**
- * The four collections, all open since migration 0055 (SLN-347, SLN-382). A
+ * Collections enabled by the current catalogue schema. A
  * new kind needs its own reviewed migration of works_kind_enabled_check.
  */
 export const WORK_DOMAINS = {
@@ -110,6 +110,25 @@ export const WORK_DOMAINS = {
     creatorRoles: ["painter"],
     image: { slot: "native", fit: "contain", emphasis: "large" },
   },
+  show: {
+    label: "Show",
+    pluralLabel: "Shows",
+    basePath: "/shows",
+    keys: { go: "v", add: "v" },
+    capabilities: {
+      curation: true,
+      personalHoldings: false,
+      bookLifecycle: false,
+      bookEditions: false,
+      reading: false,
+      perfumeVariants: false,
+      filmVersions: false,
+      artObjects: false,
+      originalWhereabouts: false,
+    },
+    creatorRoles: ["creator"],
+    image: { slot: "portrait", fit: "contain", emphasis: "standard" },
+  },
 } as const satisfies Record<WorkKind, WorkDomain>;
 
 /** The order collections are listed in: navigation, menus and the dashboard. */
@@ -117,6 +136,7 @@ export const DOMAIN_ORDER = [
   "book",
   "perfume",
   "film",
+  "show",
   "painting",
 ] as const satisfies readonly WorkKind[];
 

@@ -11,6 +11,7 @@ import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { mediaCrop } from "@/lib/utils/media-style";
 import { collectionCountLine, EMPTY_COUNT_LINE } from "@/lib/collections/counts";
 import { CollectionCard, collectionPoster, type CollectionCardData } from "./collection-card";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 
 const VIEW = LIST_PREFERENCES.collections.view;
@@ -70,7 +71,7 @@ export function CollectionsView({
                 src={poster ? mediaUrl(poster.thumbnailS3Key ?? poster.s3Key) : null}
                 crop={poster ? mediaCrop(poster) : null}
                 fallback={
-                  covers.length ? <CoverFan covers={covers.map((key) => mediaUrl(key))} /> : <span className={`absolute inset-0 ${COVER_BLANK}`}><CoverLetter title={collection.name} /></span>
+                  covers.length ? <CoverFan covers={covers.map(catalogueArtwork)} /> : <span className={`absolute inset-0 ${COVER_BLANK}`}><CoverLetter title={collection.name} /></span>
                 }
               />
             ),

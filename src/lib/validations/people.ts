@@ -11,7 +11,7 @@ const personFields = createAuthorSchema.extend({
   deathPlaceId: z.uuid().nullable().optional(),
 });
 export const createPersonSchema = personFields.extend({
-  domains: z.array(z.enum(WORK_KINDS)).min(1).max(4),
+  domains: z.array(z.enum(WORK_KINDS)).min(1).max(WORK_KINDS.length),
   aliases: aliases.default([]),
 });
 export const updatePersonSchema = personFields

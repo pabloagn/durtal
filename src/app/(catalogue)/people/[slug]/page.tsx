@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ebooksAvailableText, lifeDates, lifeEvent } from "@/lib/utils/format";
+import { countLabel, ebooksAvailableText, lifeDates, lifeEvent } from "@/lib/utils/format";
 import { catalogueAvailability } from "@/lib/ebooks/catalogue-availability";
 import { getAuthorEbookSuggestionCount } from "@/lib/ebooks/review-queue/suggestions";
 import { EbookSuggestionLine } from "@/components/ebooks/ebook-suggestion-line";
@@ -20,6 +20,10 @@ import type { WorkKind } from "@/lib/catalogue/kinds";
 import { compareCreditRoles } from "@/lib/catalogue/credits";
 import { Badge } from "@/components/ui/badge";
 import { BookCard } from "@/components/books/book-card";
+import { DomainTileCard } from "@/components/domains/domain-tile";
+import { loadRelatedTiles } from "@/lib/catalogue/related-tiles";
+import { formatRuntime } from "@/lib/catalogue/film-labels";
+import { personTelevision } from "@/lib/shows/people";
 import { FilmCard } from "@/components/films/film-card";
 import { PerfumeCard } from "@/components/perfumes/perfume-card";
 import { PaintingCard } from "@/components/paintings/painting-card";
@@ -89,12 +93,13 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   preloadGallery("author", author.id);
   // Every collection's credits: the summary in the record, and a section for
   // each collection other than books (books keep their cards below)
-  const [credits, noteCounts, ebookSuggestions, bookCards, digital] = await Promise.all([
+  const [credits, noteCounts, ebookSuggestions, bookCards, digital, television] = await Promise.all([
     getPersonWorkCredits(author.id),
     getPersonNoteCounts(author.id),
     getAuthorEbookSuggestionCount(author.id),
     getPersonBookCards(paging.items.map((work) => work.id)),
     catalogueAvailability(works.map((work) => work.id)),
+    personTelevision(author.id),
   ]);
   const byKind = new Map<WorkKind, typeof credits>();
   for (const c of credits) byKind.set(c.kind, [...(byKind.get(c.kind) ?? []), c]);
@@ -117,12 +122,17 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   for (const c of byRole)
     if (c.kind !== "book") creditRoles.set(c.workId, [...(creditRoles.get(c.workId) ?? []), c.role]);
   const idsOf = (kind: WorkKind) => [...new Set((byKind.get(kind) ?? []).map((c) => c.workId))];
-  const [films, perfumes, paintings] = await Promise.all([
+  const [films, perfumes, paintings, shows] = await Promise.all([
     loadFilmCards(idsOf("film")),
     loadPerfumeCards(idsOf("perfume")),
     loadPaintingCards(idsOf("painting")),
+    loadRelatedTiles(idsOf("show")),
   ]);
   const otherCards: Partial<Record<WorkKind, { id: string; card: ReactNode }[]>> = {
+    show: idsOf("show").flatMap((id) => {
+      const tile = shows.get(id);
+      return tile ? [{ id, card: <DomainTileCard tile={tile} kind="show" /> }] : [];
+    }),
     film: films.map((film) => ({ id: film.id, card: <FilmCard film={film} /> })),
     perfume: perfumes.map((perfume) => ({ id: perfume.id, card: <PerfumeCard perfume={perfume} /> })),
     painting: paintings.map((painting) => ({ id: painting.id, card: <PaintingCard painting={painting} /> })),
@@ -148,7 +158,7 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   const background = author.media?.find((m) => m.type === "background");
   const posterUrl = poster
     ? mediaUrl(poster.thumbnailS3Key ?? poster.s3Key)
-    : null;
+    : author.photoS3Key ? mediaUrl(author.photoS3Key) : television?.photo ?? null;
   const posterCrop = poster
     ? mediaCrop(poster)
     : null;
@@ -205,8 +215,13 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   const quotesText = notesCountText(noteCounts.quotes, noteCounts.notes);
   const translatedText = notesCountText(noteCounts.translatedQuotes, noteCounts.translatedNotes);
   const hasReadingRecord = record.read > 0 || !!quotesText || !!translatedText;
+  const viewing = [...(television?.byShow.values() ?? [])].reduce((total, row) => ({
+    episodes: total.episodes + row.episodes,
+    views: total.views + row.views,
+    minutes: total.minutes + row.minutes,
+  }), { episodes: 0, views: 0, minutes: 0 });
   const hasRecord =
-    metadataFields.length > 0 || links.length > 0 || creditSummary.length > 0 || hasReadingRecord;
+    !!television || metadataFields.length > 0 || links.length > 0 || creditSummary.length > 0 || hasReadingRecord;
   const hasReading =
     !!author.bio ||
     works.length > 0 ||
@@ -287,6 +302,22 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
                         ))}
                       </RecordField>
                     ))}
+                  </RecordFields>
+                </RecordGroup>
+              )}
+              {television && (
+                <RecordGroup title="Television">
+                  <RecordFields>
+                    {viewing.episodes > 0 && (
+                      <RecordField label="Watched">
+                        {[countLabel(viewing.episodes, "episode"), formatRuntime(viewing.minutes * 60),
+                          viewing.views > viewing.episodes ? countLabel(viewing.views - viewing.episodes, "rewatch", "rewatches") : null]
+                          .filter(Boolean).join(" · ")}
+                      </RecordField>
+                    )}
+                    <RecordField label="TMDB">
+                      <Link href={television.href} className="text-command">Explore filmography</Link>
+                    </RecordField>
                   </RecordFields>
                 </RecordGroup>
               )}
@@ -448,6 +479,9 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
                       {/* The person's roles on it, as a related row's caption */}
                       <p className="mt-1.5 lines-2 text-micro text-fg-secondary">
                         {creditRoles.get(id)?.join(", ")}
+                        {television?.byShow.get(id)?.characters.map((character) => (
+                          <span key={character}> · {character}</span>
+                        ))}
                       </p>
                     </div>
                   ))}

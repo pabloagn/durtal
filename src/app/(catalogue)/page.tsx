@@ -73,6 +73,7 @@ function Figure({ label, value }: { label: string; value?: number }) {
 const CREATOR_LABELS: Record<HomeKind, string> = {
   perfume: "Perfumers",
   film: "Directors",
+  show: "Creators",
   painting: "Painters",
 };
 

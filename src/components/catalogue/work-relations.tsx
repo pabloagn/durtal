@@ -53,6 +53,7 @@ const ARTICLES: Record<WorkKind, string> = {
   film: "a film",
   perfume: "a perfume",
   painting: "a painting",
+  show: "a show",
 };
 
 /** Today in the browser's calendar, as YYYY-MM-DD */

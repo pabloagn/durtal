@@ -12,10 +12,11 @@ import Link from "next/link";
 import { FadeImage } from "@/components/shared/fade-image";
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
-import { ArrowLeft, BookOpen, FolderOpen } from "lucide-react";
+import { ArrowLeft, FolderOpen } from "lucide-react";
 import { getCollection, getCollectionCoverPreviews } from "@/lib/actions/collections";
 import { loadFilmCards } from "@/lib/catalogue/film-store";
 import { loadPerfumeCards } from "@/lib/catalogue/perfume-store";
+import { loadRelatedTiles } from "@/lib/catalogue/related-tiles";
 import { loadPaintingCards } from "@/lib/catalogue/painting-store";
 import { WORK_DOMAINS } from "@/lib/catalogue/domains";
 import { collectableNouns, collectionCountLine, collectionMembersNoun } from "@/lib/collections/counts";
@@ -56,6 +57,7 @@ import { CapAligned } from "@/components/shared/cap-aligned";
 import { titleLength } from "@/components/shared/detail-layout";
 import { CopyShortcuts } from "@/components/shortcuts/copy-shortcuts";
 import { Prose } from "@/components/shared/prose";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { CoverCells } from "@/components/shared/cover-cells";
@@ -74,16 +76,17 @@ interface Member {
   copy?: React.ReactNode;
 }
 
-const cover = (key: string | null | undefined, alt: string) => {
+const cover = (key: string | null | undefined, alt: string, url?: string | null) => {
   // The title's letter on the cover's blank, as on every other card: with no cover, or one that fails
   const blank = (
     <span className={`absolute inset-0 ${COVER_BLANK}`}>
       <CoverLetter title={alt} />
     </span>
   );
-  return key ? (
+  const src = url ?? (key ? mediaUrl(key) : null);
+  return src ? (
     <FadeImage
-      src={mediaUrl(key)}
+      src={src}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -113,10 +116,11 @@ async function collectionMembers(
   const heldAsWork = new Set(collection.collectionWorks.map((m) => m.workId));
   const ofKind = (kind: string) =>
     wholeWorks.filter((m) => m.work.kind === kind).map((m) => m.workId);
-  const [films, perfumes, paintings] = await Promise.all([
+  const [films, perfumes, paintings, shows] = await Promise.all([
     loadFilmCards(ofKind("film")),
     loadPerfumeCards(ofKind("perfume")),
     loadPaintingCards(ofKind("painting")),
+    loadRelatedTiles(ofKind("show")),
   ]);
 
   const editionMembers: Member[] = collection.collectionEditions.map((member) => {
@@ -212,6 +216,22 @@ async function collectionMembers(
         },
       ];
     }
+    if (w.kind === "show") {
+      const show = shows.get(w.id);
+      if (!show) return [];
+      return [{
+        ...base,
+        card: {
+          href: show.href,
+          image: cover(null, show.title, show.imageUrl),
+          title: show.title,
+          byline: show.creators,
+          facts: show.date,
+          note: label,
+        },
+        copy: <CopyBookButton title={show.title} authorName={show.creators ?? undefined} what="show title and creator" />,
+      }];
+    }
     const painting = paintings.find((p) => p.id === w.id);
     if (!painting) return [];
     return [
@@ -306,7 +326,7 @@ export default async function CollectionPage({
   const background = collectionBackground(collection.media);
   // No artwork: its members' covers, as on its card; none, or none that
   // loads: the name's letter, as every blank cover
-  const covers = previews.map((preview) => mediaUrl(preview.s3Key));
+  const covers = previews.map((preview) => catalogueArtwork(preview.s3Key));
   const nameLetter = (
     <div className={`h-full ${COVER_BLANK}`}>
       <CoverLetter title={collection.name} />

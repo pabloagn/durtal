@@ -30,6 +30,7 @@ const HOME_QUERY: Record<
   },
   perfume: { sorts: PERFUME_SORTS, filters: PERFUME_FILTER_KEYS },
   film: { sorts: FILM_SORTS, filters: FILM_FILTER_KEYS },
+  show: { sorts: [], filters: [] },
   painting: { sorts: PAINTING_SORTS, filters: PAINTING_FILTER_KEYS },
 };
 

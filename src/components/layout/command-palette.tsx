@@ -44,7 +44,7 @@ import { useStopTimer } from "@/components/reading/timer-chip";
 import { getOpenReadings } from "@/lib/actions/reading";
 import { paletteReadingItems, queryNamesATitle, type PaletteOpenReading } from "@/lib/reading/palette";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
-import { mediaUrl } from "@/lib/s3/media-url";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { PaletteEbookReadAction } from "@/components/ebooks/catalogue-read-action";
 import { ebookPaletteGroup } from "@/lib/ebooks/palette-group";
 import type { WorkEbookDTO } from "@/lib/ebooks/catalogue-dto";
@@ -130,7 +130,7 @@ function ResultThumb({ src, name, kind }: { src: string | null; name: string; ki
       >
         {shown ? (
           <FadeImage
-            src={mediaUrl(shown)}
+            src={catalogueArtwork(shown)}
             alt=""
             loading="lazy"
             decoding="async"

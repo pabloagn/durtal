@@ -13,6 +13,7 @@ import {
 import { triggerActivityRefresh } from "@/lib/activity/refresh-event";
 import { DOMAIN_ORDER, WORK_DOMAINS } from "@/lib/catalogue/domains";
 import type { WorkKind } from "@/lib/catalogue/kinds";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 import { addToCollection } from "@/lib/actions/catalogue-client";
 import { refusalMessage } from "@/lib/actions/refusal";
@@ -28,6 +29,7 @@ const MODE_LABELS: Record<Mode, string> = {
   editions: "Editions",
   book: "Books",
   film: "Films",
+  show: "Shows",
   perfume: "Perfumes",
   painting: "Paintings",
 };
@@ -35,6 +37,7 @@ const SEARCH_HINTS: Record<Mode, string> = {
   editions: "Search title, author or ISBN…",
   book: "Search title or author…",
   film: "Search title or director…",
+  show: "Search title or creator…",
   perfume: "Search title or perfumer…",
   painting: "Search title or painter…",
 };
@@ -138,7 +141,7 @@ export function AddCollectionBooksDialog({
     }
   }
   const shown = mode === "editions" ? results.length : works.length;
-  const saveReason = useSaveReason(!count && "Tick the books to add");
+  const saveReason = useSaveReason(!count && "Tick the items to add");
   return (
     <Dialog
       dirty={count > 0}
@@ -273,7 +276,7 @@ export function AddCollectionBooksDialog({
                   />
                   {w.imageS3Key && (
                     <img
-                      src={mediaUrl(w.imageS3Key)}
+                      src={catalogueArtwork(w.imageS3Key)}
                       alt=""
                       className={`${w.kind === "perfume" ? "h-10 w-10 object-contain" : "h-12 w-8 object-cover"} shrink-0 rounded-sm`}
                     />

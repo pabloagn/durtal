@@ -565,9 +565,14 @@ export async function getAuthor(id: string) {
   return withSafeBio(author);
 }
 
+/** Provider matches can resolve to a legacy person without a slug. */
+function personAddress(slug: string) {
+  return z.uuid().safeParse(slug).success ? eq(authors.id, slug) : eq(authors.slug, slug);
+}
+
 export async function getAuthorBySlug(slug: string) {
   const author = await db.query.authors.findFirst({
-    where: eq(authors.slug, slug),
+    where: personAddress(slug),
     with: {
       country: { columns: { id: true, name: true, alpha2: true } },
       birthPlace: { columns: { id: true, name: true } },
@@ -622,7 +627,7 @@ export async function getPersonBooks(slug: string) {
         works.id,
         db.select({ id: workAuthors.workId }).from(workAuthors)
           .innerJoin(authors, eq(authors.id, workAuthors.authorId))
-          .where(eq(authors.slug, personSlug)),
+          .where(personAddress(personSlug)),
       ),
     );
   return rows.sort(compareWorks);
@@ -721,15 +726,22 @@ export async function findOrCreateAuthor(name: string) {
 
 /**
  * Lightweight author search for autocomplete dropdowns.
- * Returns id + name only.
+ * Include a credit hint for People merges so namesakes can be told apart.
  */
-export async function searchAuthorsLite(query: string) {
+export async function searchAuthorsLite(query: string, forMerge = false) {
   const where = authorSearchCondition(query);
   if (!where) return [];
   return db.query.authors.findMany({
     where,
     columns: { id: true, name: true },
-    orderBy: [desc(authorSearchRank(query)), asc(authors.name)],
+    extras: {
+      tvCredit: (forMerge ? sql<string | null>`(select concat_ws(' · ', (
+        select w.title from work_credits c join works w on w.id=c.work_id
+        where c.person_id=sp.person_id and w.kind='show'
+        order by w.created_at desc, w.id limit 1), 'TMDB ' || sp.tmdb_id)
+        from show_people sp where sp.person_id=${authors.id})` : sql<null>`null`).as("tv_credit"),
+    },
+    orderBy: [desc(authorSearchRank(query)), asc(authors.name), asc(authors.id)],
     limit: 10,
   });
 }

@@ -34,7 +34,7 @@ describe("what a collection's works are called (SLN-545)", () => {
   });
 
   it("lists every kind a collection can hold", () => {
-    expect(collectableNouns()).toBe("books, perfumes, films and paintings");
+    expect(collectableNouns()).toBe("books, perfumes, films, shows and paintings");
   });
 });
 

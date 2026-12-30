@@ -292,6 +292,7 @@ describe.skipIf(!url)("the Durtal interchange file", () => {
     for (const [index, record] of file.records.entries()) {
       const result = readRecord(record, index);
       expect(result.ok, result.ok ? "" : result.problems.join("\n")).toBe(true);
+      if (record.domain === "show") throw new Error("Unexpected show in the four-domain fixture");
       const tables = expectedTaxonomy[record.domain];
       expect(Object.keys(record.sections.taxonomy!).sort()).toEqual([...tables].sort());
       for (const name of tables) expect(record.sections.taxonomy![name].length, `${record.domain}.${name}`).toBeGreaterThan(0);

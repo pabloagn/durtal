@@ -7,7 +7,7 @@ import {
   relationTargetKinds,
 } from "@/lib/catalogue/work-relations";
 
-const ALL = ["book", "film", "perfume", "painting"] as const;
+const ALL = ["book", "film", "perfume", "painting", "show"] as const;
 
 describe("links between works", () => {
   it("joins only the kinds each type allows, in the direction it reads", () => {
@@ -26,7 +26,7 @@ describe("links between works", () => {
     expect(relationTargetKinds("adaptation", "book", "incoming")).toEqual(["film"]);
     expect(relationTargetKinds("adaptation", "perfume", "outgoing")).toEqual([]);
     expect(relationTargetKinds("remake", "film", "incoming")).toEqual(["film"]);
-    expect(relationTargetKinds("inspiration", "perfume", "outgoing")).toEqual(["book", "perfume", "film", "painting"]);
+    expect(relationTargetKinds("inspiration", "perfume", "outgoing")).toEqual(["book", "perfume", "film", "show", "painting"]);
   });
 
   it("reads each link from both ends, and asks a source only of an inspiration", () => {

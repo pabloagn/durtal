@@ -17,6 +17,7 @@ import {
   Settings,
   Tags,
   ThumbsUp,
+  Tv,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export const DOMAIN_ICONS: Record<WorkKind, LucideIcon> = {
   book: Library,
   perfume: FlaskRound,
   film: Film,
+  show: Tv,
   painting: Frame,
 };
 

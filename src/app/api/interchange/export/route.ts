@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { errorResponse, readJson } from "@/lib/api/rest";
-import { WORK_KINDS } from "@/lib/catalogue/kinds";
+import { INTERCHANGE_DOMAINS } from "@/lib/interchange/format";
 import { exportInterchange } from "@/lib/interchange/export";
 import { todayLocal } from "@/lib/utils/date";
 
 const bodySchema = z
   .strictObject({
     /** These collections only; every open collection when absent */
-    domains: z.array(z.enum(WORK_KINDS)).min(1).optional(),
+    domains: z.array(z.enum(INTERCHANGE_DOMAINS)).min(1).optional(),
     /** These works only */
     ids: z.array(z.uuid()).min(1).max(5000).optional(),
   })

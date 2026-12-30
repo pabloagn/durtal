@@ -33,7 +33,7 @@ function workHref(kind: WorkKind, slug: string | null, id: string) {
 const creators = (work: SQL) => sql`coalesce(
   (select string_agg(a.name, ', ' order by wa.sort_order, wa.id) from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = ${work}),
   (select string_agg(coalesce(a.name, c.credited_as), ', ' order by c.sort_order, c.id) from work_credits c left join authors a on a.id = c.person_id
-    where c.work_id = ${work} and c.role_id in ('film.director', 'perfume.perfumer', 'painting.painter') and coalesce(a.name, c.credited_as) is not null)
+    where c.work_id = ${work} and c.role_id in ('film.director', 'perfume.perfumer', 'painting.painter', 'show.creator') and coalesce(a.name, c.credited_as) is not null)
 )`;
 
 export interface WorkRelationView {
@@ -138,7 +138,7 @@ export async function searchWorksForRelation(input: {
   const { query, kinds, excludeId } = z
     .object({
       query: z.string().trim().max(200),
-      kinds: z.array(z.enum(WORK_KINDS)).min(1).max(4),
+      kinds: z.array(z.enum(WORK_KINDS)).min(1).max(WORK_KINDS.length),
       excludeId: z.uuid(),
     })
     .parse(input);
@@ -213,6 +213,7 @@ const KIND_NAMES: Record<WorkKind, string> = {
   film: "a film",
   perfume: "a perfume",
   painting: "a painting",
+  show: "a show",
 };
 
 /**

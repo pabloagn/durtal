@@ -231,6 +231,12 @@ export interface Table {
 export const TABLES: ReadonlyMap<string, Table> = new Map(
   SPECS.map((spec, order) => {
     const shape = tableShape(spec.table);
+    // Keep the v3 enum vocabulary stable as the live catalogue gains Shows.
+    // Its diary and TMDB identity travel with the dedicated Shows backup.
+    for (const column of shape.columns) {
+      if (column.values?.includes("show") && column.values.includes("book"))
+        column.values = column.values.filter((value) => value !== "show");
+    }
     return [shape.name, { spec, shape, order }];
   }),
 );

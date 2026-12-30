@@ -1,11 +1,12 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
-import { WORK_KINDS, type WorkKind } from "@/lib/catalogue/kinds";
+import type { WorkKind } from "@/lib/catalogue/kinds";
 import { fileRow, rowKey, type Row } from "./columns";
 import {
   INTERCHANGE_FORMAT,
   INTERCHANGE_VERSION,
+  INTERCHANGE_DOMAINS,
   type InterchangeDocument,
   type InterchangeRecord,
 } from "./format";
@@ -73,6 +74,10 @@ function ownedRowsSql(t: Table, ids: string[]): SQL {
 
 type Bag = Map<string, Map<string, Row>>;
 const put = (bag: Bag, t: Table, row: Row) => {
+  // Shared People can belong to both a book and a series. Keep only the
+  // associations supported by v3, including when following cross-work links.
+  if ((t.shape.name === "person_domains" && row.kind === "show") ||
+    (t.shape.name === "work_relations" && row.to_kind === "show")) return;
   const rows = bag.get(t.shape.name) ?? new Map<string, Row>();
   rows.set(rowKey(t.shape, row), row);
   bag.set(t.shape.name, rows);
@@ -123,7 +128,7 @@ export interface ExportSelection {
 
 /** The works chosen, by collection and title */
 async function chosenWorks(selection: ExportSelection) {
-  const domains = selection.domains?.length ? selection.domains : WORK_KINDS;
+  const domains = INTERCHANGE_DOMAINS.filter((domain) => !selection.domains?.length || selection.domains.includes(domain));
   return resultRows<{ id: string; kind: WorkKind; title: string }>(
     await db.execute(sql`select id, kind::text as kind, title from works
       where kind::text in ${idList(domains, "text")}

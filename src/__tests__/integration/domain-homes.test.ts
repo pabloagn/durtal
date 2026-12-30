@@ -167,6 +167,19 @@ describe.skipIf(!url)("collection homes and dashboard counts", () => {
     expect((await loadRecentTiles("painting", 10)).map((tile) => tile.date).sort()).toEqual(["1893–1910", null].sort());
   });
 
+  it("returns sortable dates for recent shows and omits removed shows", async () => {
+    const [tv] = await c`insert into works(title,slug,kind,original_language,original_year,created_at)
+      values ('Industry','tmdb-90812','show',null,2020,'2025-03-08T22:00:00Z') returning id`;
+    await c`insert into show_details(work_id,tmdb_id,data,personal) values
+      (${tv.id},90812,${JSON.stringify({ id: 90812 })},${JSON.stringify({ log: { showId: tv.id } })})`;
+    const [tile] = await loadRecentTiles("show", 10);
+    expect(tile).toMatchObject({ title: "Industry", date: "2020", href: "/shows/tmdb-90812" });
+    expect(tile.createdAt.getTime()).toBe(Date.parse("2025-03-08T22:00:00Z"));
+    await c`update show_details set archived=true where work_id=${tv.id}`;
+    expect(await loadRecentTiles("show", 10)).toEqual([]);
+    expect(await loadDomainCounts("show")).toEqual({ records: 0, creators: 0 });
+  });
+
   it("gives the dashboard the newest records first", async () => {
     await catalogue();
     await c`update works set created_at = now() - interval '1 day' where title = 'Unfinished Script'`;

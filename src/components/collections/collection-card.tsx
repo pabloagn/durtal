@@ -10,6 +10,7 @@ import { CardHeading } from "@/components/shared/card-heading";
 import { CountParts } from "./count-parts";
 import { FadeImage } from "@/components/shared/fade-image";
 import { CoverCells } from "@/components/shared/cover-cells";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 
 type ArtworkRow = {
@@ -94,7 +95,7 @@ export function CollectionCard({
           />
         ) : covers.length ? (
           <CoverCells
-            srcs={covers.map((key) => mediaUrl(key))}
+            srcs={covers.map(catalogueArtwork)}
             className={`grid h-full ${covers.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}
             cellClassNames={covers.map(
               (_, index) => `h-full min-h-0 w-full object-cover ${covers.length === 3 && index === 2 ? "col-span-2" : ""}`,

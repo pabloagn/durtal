@@ -20,7 +20,8 @@ import {
   works,
   media,
 } from "@/lib/db/schema";
-import { POSTER_ORDER, coverEditionFirst, posterFirst, workCoverSql } from "@/lib/library/filter-conditions";
+import { catalogueArtworkSql } from "@/lib/catalogue/artwork-sql";
+import { POSTER_ORDER, coverEditionFirst, posterFirst } from "@/lib/library/filter-conditions";
 import { WORK_KINDS, type WorkKind } from "@/lib/catalogue/kinds";
 import { textContains, textSearchCondition } from "@/lib/actions/utils/text-search";
 import { eq, asc, desc, count, ilike, or, sql, inArray, and } from "drizzle-orm";
@@ -63,14 +64,15 @@ function collectionTallySql() {
   const id = sql.raw(`"collections"."id"`);
   return sql<MemberTally | string>`(select json_build_object(
       'editions', ed.editions, 'byEdition', ed.works, 'books', wh.books,
-      'films', wh.films, 'perfumes', wh.perfumes, 'paintings', wh.paintings)
+      'films', wh.films, 'perfumes', wh.perfumes, 'paintings', wh.paintings, 'shows', wh.shows)
     from (select count(*)::int as editions, count(distinct e.work_id)::int as works
           from collection_editions ce join editions e on e.id = ce.edition_id
           where ce.collection_id = ${id}) ed,
       (select count(*) filter (where w.kind = 'book')::int as books,
               count(*) filter (where w.kind = 'film')::int as films,
               count(*) filter (where w.kind = 'perfume')::int as perfumes,
-              count(*) filter (where w.kind = 'painting')::int as paintings
+              count(*) filter (where w.kind = 'painting')::int as paintings,
+              count(*) filter (where w.kind = 'show')::int as shows
           from collection_works cw join works w on w.id = cw.work_id
           where cw.collection_id = ${id} and not exists (
             select 1 from collection_editions ce2 join editions e2 on e2.id = ce2.edition_id
@@ -406,10 +408,10 @@ export async function searchWorksForCollection(search: string, kind: WorkKind, l
   // Each query word may match the title or a creator: every name form of an
   // author, director, perfumer or painter, or the credited text of a credit
   // with no person ("huysmans damned" finds "The Damned").
-  const searchText = sql`concat_ws(' ', search_normalize(w.title),
+  const searchText = sql`concat_ws(' ', search_normalize(w.title), search_normalize(w.original_title),
     (select string_agg(a.search_text, ' ') from work_authors wa join authors a on a.id=wa.author_id where wa.work_id=w.id),
     (select string_agg(coalesce(a.search_text, search_normalize(c.credited_as)), ' ') from work_credits c left join authors a on a.id=c.person_id
-      where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter')))`;
+      where c.work_id=w.id and (c.role_id in ('film.director','perfume.perfumer','painting.painter') or c.role_id like 'show.%')))`;
   const match = value ? textSearchCondition(searchText, value) : undefined;
   return rows<{
     workId: string;
@@ -422,10 +424,12 @@ export async function searchWorksForCollection(search: string, kind: WorkKind, l
       coalesce(
         (select string_agg(a.name, ' & ' order by wa.sort_order, a.id) from work_authors wa join authors a on a.id=wa.author_id where wa.work_id=w.id),
         (select string_agg(coalesce(a.name, c.credited_as), ' & ' order by c.sort_order, c.id) from work_credits c left join authors a on a.id=c.person_id
-          where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter') and coalesce(a.name, c.credited_as) is not null)
+          where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter','show.creator') and coalesce(a.name, c.credited_as) is not null)
       ) as creators,
-      ${workCoverSql(sql`w.id`)} as "imageS3Key"
-      from works w where w.kind=${k} ${match ? sql`and ${match}` : sql``}
+      ${catalogueArtworkSql(sql`w.id`)} as "imageS3Key"
+      from works w where w.kind=${k}
+      ${k === "show" ? sql`and exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)` : sql``}
+      ${match ? sql`and ${match}` : sql``}
       order by lower(w.title), w.id limit ${size}`),
   );
 }
@@ -659,7 +663,7 @@ export async function getCollectionCoverPreviews(collectionIds: string[]) {
         coalesce(e.thumbnail_s3_key,e.cover_s3_key,${poster(sql`e.work_id`)}) as cover
       from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=any(${idArray(ids)})
       union all
-      select cw.collection_id,cw.sort_order,cw.added_at,cw.work_id,${workCoverSql(sql`cw.work_id`)}
+      select cw.collection_id,cw.sort_order,cw.added_at,cw.work_id,${catalogueArtworkSql(sql`cw.work_id`)}
       from collection_works cw where cw.collection_id=any(${idArray(ids)})
         and not exists(select 1 from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=cw.collection_id and e.work_id=cw.work_id)
     ) members where cover is not null

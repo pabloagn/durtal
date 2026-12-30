@@ -155,6 +155,22 @@ export function mergeBlockers(
   const blockers: string[] = [];
   // Book enrichment (SLN-462): conflicting accepted values, a running job, a governed item
   blockers.push(...enrichmentMergeBlockers(entityKey, source, target, snapshot, enrichment));
+  // Preserve both watch histories and avoid folding two different TMDB people
+  // together. A link to an existing unlinked person transfers with their credits.
+  if (entityKey === "authors") {
+    const ids = new Set([
+      ...(snapshot.references.show_people ?? []).map((row) => row.tmdb_id),
+      ...(snapshot.references.catalogue_identifiers ?? [])
+        .filter((row) => row.entity_kind === "person" && row.provider === "tmdb")
+        .map((row) => row.external_id),
+      ...[source, target].filter((row) => row.metadata_source === "tmdb")
+        .map((row) => row.metadata_source_id),
+    ].filter(Boolean).map(String));
+    if (ids.size > 1)
+      blockers.push("These people have different TMDB identities. Keep their credits separate.");
+  }
+  if (entityKey === "works" && source.kind === "show" && target.kind === "show")
+    blockers.push("Shows have separate viewing histories. Archive a show from Shows instead.");
   // A work merges only with a work of its own collection: a film is never a book
   if (entityKey === "works" && source.kind !== target.kind)
     blockers.push(

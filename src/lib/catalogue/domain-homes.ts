@@ -9,6 +9,7 @@ import { cache } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
+import { loadRelatedTiles } from "./related-tiles";
 import { WORK_DOMAINS } from "./domains";
 import type { WorkKind } from "./kinds";
 import { mediaUrl } from "@/lib/s3/media-url";
@@ -77,6 +78,15 @@ interface HomeQuery {
 
 /** Each collection's cards as tiles, for the dashboard */
 const SOURCES: Record<HomeKind, { list: (query: HomeQuery) => Promise<DomainTile[]> }> = {
+  show: {
+    list: async ({ limit, offset }) => {
+      const recent = resultRows<{ id: string }>(await db.execute(sql`
+        select w.id from works w join show_details tv on tv.work_id=w.id
+        where not tv.archived order by w.created_at desc, w.id limit ${limit} offset ${offset}`));
+      const tiles = await loadRelatedTiles(recent.map(({ id }) => id));
+      return recent.flatMap(({ id }) => tiles.get(id) ?? []);
+    },
+  },
   perfume: {
     list: async (query) =>
       (
@@ -132,11 +142,13 @@ export function loadRecentTiles(kind: HomeKind, limit: number) {
 /** What the dashboard counts for a collection: its records and its first creators. */
 export async function loadDomainCounts(kind: HomeKind) {
   const role = `${kind}.${WORK_DOMAINS[kind].creatorRoles[0]}`;
+  const visible = kind === "show"
+    ? sql`and exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)` : sql``;
   const [row] = resultRows<{ records: number; creators: number }>(
     await db.execute(sql`select
-      (select count(*)::int from works where kind = ${kind}) as records,
+      (select count(*)::int from works w where w.kind = ${kind} ${visible}) as records,
       (select count(distinct c.person_id)::int from work_credits c join works w on w.id = c.work_id
-        where w.kind = ${kind} and c.role_id = ${role} and c.person_id is not null) as creators`),
+        where w.kind = ${kind} ${visible} and c.role_id = ${role} and c.person_id is not null) as creators`),
   );
   return row;
 }
@@ -147,6 +159,6 @@ export async function loadDomainCounts(kind: HomeKind) {
  * shared by the header's Add and the page's body.
  */
 export const catalogueIsEmpty = cache(async () => {
-  const [row] = resultRows<{ empty: boolean }>(await db.execute(sql`select not exists (select 1 from works) as empty`));
+  const [row] = resultRows<{ empty: boolean }>(await db.execute(sql`select not exists (select 1 from works w where w.kind<>'show' or exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)) as empty`));
   return row.empty;
 });

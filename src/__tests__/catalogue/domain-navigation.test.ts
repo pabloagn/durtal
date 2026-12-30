@@ -47,13 +47,15 @@ describe("collection navigation", () => {
       { href: "/library", label: "Books" },
       { href: "/perfumes", label: "Perfumes" },
       { href: "/films", label: "Films" },
+      { href: "/shows", label: "Shows" },
       { href: "/paintings", label: "Paintings" },
     ]);
-    expect(NAV_SECTIONS.slice(0, 5).map((s) => s.label)).toEqual([
+    expect(NAV_SECTIONS.slice(0, 6).map((s) => s.label)).toEqual([
       "Dashboard",
       "Books",
       "Perfumes",
       "Films",
+      "Shows",
       "Paintings",
     ]);
     expect(GO_TO.find((g) => g.href === "/perfumes")).toEqual({
@@ -89,6 +91,8 @@ describe("collection navigation", () => {
       section: "/films",
       href: "/films/new",
     });
+    expect(GO_TO.find((g) => g.key === "v")?.href).toBe("/shows");
+    expect(ADD.find((a) => a.section === "/shows")).toMatchObject({ key: "v", href: "/shows/new" });
     expect(GO_TO.find((g) => g.href === "/paintings")).toEqual({
       key: "i",
       label: "Paintings",
@@ -103,7 +107,7 @@ describe("collection navigation", () => {
   });
 
   it("lists every collection once, in the order of the plan", () => {
-    expect(DOMAIN_ORDER).toEqual(["book", "perfume", "film", "painting"]);
+    expect(DOMAIN_ORDER).toEqual(["book", "perfume", "film", "show", "painting"]);
     expect([...DOMAIN_ORDER].sort()).toEqual([...WORK_KINDS].sort());
   });
 

@@ -35,7 +35,7 @@ export function AuthorMergeDialog({
   const sourceIds = selectedSources.map((s) => s.id);
 
   // Author search runs on the server, so every author can be found
-  const { results, isSearching } = useAuthorSearch(search);
+  const { results, isSearching } = useAuthorSearch(search, 250, true);
   const filtered = results.filter(
     (a) => a.id !== targetAuthorId && !sourceIds.includes(a.id),
   );
@@ -106,7 +106,7 @@ export function AuthorMergeDialog({
                       className="inline-flex max-w-full gap-1 rounded-sm border border-glass-border bg-bg-secondary px-2 py-0.5 text-xs text-fg-secondary pointer-coarse:py-4"
                     >
                       {/* A long name wraps; the cross stays on its first line (PublisherChip) */}
-                      <span className="min-w-0 break-words">{s.name}</span>
+                      <span className="min-w-0 break-words">{s.name}{s.tvCredit && <span className="block text-xs">{s.tvCredit}</span>}</span>
                       <CapAligned height={12} coarseHeight={44}>
                         <button
                           aria-label={`Remove ${s.name}`}
@@ -162,7 +162,7 @@ export function AuthorMergeDialog({
                 onClick={() => addSource(a)}
                 className="flex w-full items-center px-3 py-2 pointer-coarse:min-h-11 text-left text-sm text-fg-secondary transition-colors hover:bg-bg-tertiary hover:text-fg-primary"
               >
-                {a.name}
+                <span>{a.name}{a.tvCredit && <span className="block text-xs text-fg-secondary">{a.tvCredit}</span>}</span>
               </button>
             ))
           ) : (
@@ -179,7 +179,7 @@ export function AuthorMergeDialog({
         {/* Warning */}
         {sourceIds.length > 0 && (
           <p className="rounded-sm border border-accent-gold/30 bg-accent-gold/5 px-3 py-2 text-xs text-fg-secondary">
-            This will transfer all books and edition contributions from{" "}
+            This will transfer credits across all collections from{" "}
             {selectedSources.length === 1
               ? `"${selectedSources[0].name}"`
               : `${selectedSources.length} people`}{" "}
