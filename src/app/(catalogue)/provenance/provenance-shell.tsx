@@ -470,7 +470,7 @@ export function ProvenanceShell({ activeOrders, stats }: ProvenanceShellProps) {
             <OrderDetailPanel order={selectedOrder} onClose={closeOrder} onDeleted={orderDeleted} />
           </div>
         ) : (
-          <div className="glass fixed inset-x-0 bottom-0 top-12 z-30 overflow-hidden rounded-none! md:left-(--sidebar-w) md:top-0" data-order-sheet="">
+          <div className="glass fixed inset-x-0 bottom-0 top-12 z-30 overflow-hidden rounded-none! docked:left-(--sidebar-w) docked:top-0" data-order-sheet="">
             <OrderDetailPanel order={selectedOrder} onClose={closeOrder} onDeleted={orderDeleted} takeFocus />
           </div>
         ))}

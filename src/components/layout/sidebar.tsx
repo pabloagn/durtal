@@ -14,10 +14,8 @@ import { NotificationCentre } from "./notification-centre";
 import { useIsMac } from "@/components/shortcuts/kbd";
 
 /**
- * From md up: the fixed sidebar, resizable and collapsible (`width`).
- * Below md: a drawer over the page, opened from the phone navigation bar.
- * The collapsed styles apply from md up only, so the drawer always shows
- * labels; the server renders the right layout before `drawer` is known.
+ * Only the docked sidebar can collapse. The phone drawer shows labels in
+ * both orientations, even before the browser reports its viewport.
  */
 export function Sidebar({
   width,
@@ -32,7 +30,7 @@ export function Sidebar({
   onWidthChange: (width: number) => void;
   onToggle: () => void;
   onCommandPalette: () => void;
-  /** The screen is below md, so the sidebar is a drawer */
+  /** The phone navigation bar opens this drawer */
   drawer: boolean;
   drawerOpen: boolean;
   onDrawerClose: () => void;
@@ -44,9 +42,8 @@ export function Sidebar({
   const closeRef = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
 
-  const isCollapsed = width <= SIDEBAR.collapsed;
   // An icon rail: its icons need names and tooltips. The drawer shows labels.
-  const rail = isCollapsed && !drawer;
+  const rail = !drawer && width <= SIDEBAR.collapsed;
   const closeOnClick = drawerOpen ? onDrawerClose : undefined;
 
   // Focus moves into the drawer when it opens
@@ -107,16 +104,16 @@ export function Sidebar({
       aria-label="Main navigation"
       // The drawer shows at once when it opens (so it can take focus) and
       // hides after it slides out
-      className={`glass-bar fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[85vw] flex-col border-r border-glass-border print:hidden md:visible md:z-40 md:w-(--sidebar-w) md:max-w-none md:translate-x-0 ${
+      className={`bg-bg-secondary docked:glass-bar docked:bg-transparent fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[85vw] flex-col border-r border-glass-border print:hidden docked:visible docked:z-40 docked:w-(--sidebar-w) docked:max-w-none docked:translate-x-0 ${
         drawerOpen
-          ? "visible translate-x-0 transition-[width,translate]"
+          ? "visible translate-none transition-[width,translate]"
           : "invisible -translate-x-full transition-[width,translate,visibility]"
       } ${dragging ? "transition-none" : "duration-200"}`}
       style={{ "--sidebar-w": `${width}px` } as React.CSSProperties}
     >
       {/* The toggle stays in the same icon column in both desktop states. */}
-      <div className="flex h-14 shrink-0 items-center gap-2 overflow-hidden px-5 font-serif text-2xl md:pl-1.5 md:pr-3">
-        <CapAligned height={44} className="hidden w-11 md:block">
+      <div className="flex h-14 shrink-0 items-center gap-2 overflow-hidden px-5 font-serif text-2xl docked:pl-1.5 docked:pr-3">
+        <CapAligned height={44} className="hidden w-11 docked:block">
           <button
             type="button"
             onClick={onToggle}
@@ -131,7 +128,7 @@ export function Sidebar({
             {rail ? <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />}
           </button>
         </CapAligned>
-        <div className={`flex min-w-0 flex-1 font-serif text-2xl tracking-tight ${isCollapsed ? "md:invisible" : ""}`}>
+        <div className={`flex min-w-0 flex-1 font-serif text-2xl tracking-tight ${rail ? "docked:invisible" : ""}`}>
           <Link
             href="/"
             onClick={closeOnClick}
@@ -139,7 +136,7 @@ export function Sidebar({
           >
             Durtal
           </Link>
-          <CapAligned height={44} className="-mr-3 ml-auto md:hidden">
+          <CapAligned height={44} className="-mr-3 ml-auto docked:hidden">
             <button
               ref={closeRef}
               type="button"
@@ -165,16 +162,16 @@ export function Sidebar({
           data-tooltip={rail ? "Search" : undefined}
           {...shortcutProps("mod k", mac)}
           data-tooltip-side="right"
-          className="flex h-11 w-full min-w-11 items-center gap-2.5 rounded-sm border border-glass-border bg-bg-primary/50 px-[13px] text-sm text-fg-secondary transition-colors duration-150 hover:border-fg-muted/20 hover:text-fg-primary focus-visible:-outline-offset-2 md:h-[38px] pointer-coarse:h-11"
+          className="flex min-h-11 docked:min-h-0 w-full min-w-11 items-center gap-2.5 rounded-sm border border-glass-border bg-bg-primary/50 px-[13px] text-sm text-fg-secondary transition-colors duration-150 hover:border-fg-muted/20 hover:text-fg-primary focus-visible:-outline-offset-2 docked:h-[38px] docked:pointer-coarse:h-11"
         >
           <CapAligned height={14} className="w-4">
             <Search className="mx-auto h-3.5 w-3.5" strokeWidth={1.5} />
           </CapAligned>
-          <span className={`min-w-0 truncate ${isCollapsed ? "md:invisible" : ""}`}>Search...</span>
+          <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>Search...</span>
           {/* A touch screen has no keyboard shortcut, held sideways too (SLN-1149) */}
           <kbd
             className={`ml-auto hidden font-mono text-micro text-fg-secondary ${
-              isCollapsed ? "" : "md:any-pointer-fine:inline"
+              rail ? "" : "docked:any-pointer-fine:inline"
             }`}
           >
             <span className="text-micro">&#8984;</span>K
@@ -201,7 +198,7 @@ export function Sidebar({
                   data-tooltip={rail ? label : undefined}
                   {...shortcutProps(go ? `g then ${go.key}` : undefined)}
                   data-tooltip-side="right"
-                  className={`flex h-11 min-w-11 items-center gap-2.5 rounded-sm px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 md:h-[38px] pointer-coarse:h-11 ${
+                  className={`flex min-h-11 docked:min-h-0 min-w-11 items-center gap-2.5 rounded-sm px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 docked:h-[38px] docked:pointer-coarse:h-11 ${
                     isActive
                       ? "bg-selection-bg/80 text-fg-primary border border-accent-primary/10"
                       : "text-fg-secondary border border-transparent hover:bg-bg-tertiary/50 hover:text-fg-primary"
@@ -210,7 +207,7 @@ export function Sidebar({
                   <CapAligned height={16} className="w-4">
                     <Icon className="h-4 w-4" strokeWidth={1.5} />
                   </CapAligned>
-                  <span className={`min-w-0 truncate ${isCollapsed ? "md:invisible" : ""}`}>
+                  <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>
                     {label}
                   </span>
                 </Link>
@@ -220,7 +217,7 @@ export function Sidebar({
         </ul>
       </nav>
 
-      {/* The running timer (SLN-451): the phone bar carries it below md. The
+      {/* The running timer (SLN-451): the phone bar carries it in drawer mode. The
           chip is 100px tall itself: a :has() here restyled every page on
           each change (SLN-1249) */}
       {!drawer && (
@@ -231,14 +228,14 @@ export function Sidebar({
 
       {/* Footer */}
       <div
-        className="flex h-11 shrink-0 items-center gap-0.5 overflow-hidden border-t border-glass-border pl-1.5 pr-5"
+        className="flex min-h-11 shrink-0 items-center gap-0.5 docked:overflow-hidden border-t border-glass-border pl-1.5 pr-2 docked:pr-5"
       >
         {/* Notifications sit in the icon column, beside the motto (SLN-567) */}
         <NotificationCentre
           tooltipSide="right"
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-fg-secondary transition-colors duration-150 hover:bg-bg-tertiary/50 hover:text-fg-primary focus-visible:-outline-offset-2"
         />
-        <p className={`truncate font-mono text-micro text-fg-secondary ${isCollapsed ? "md:invisible" : ""}`}>
+        <p className={`min-w-0 flex-1 [overflow-wrap:anywhere] docked:truncate font-mono text-micro text-fg-secondary ${rail ? "docked:invisible" : ""}`}>
           catalogue &middot; index &middot; archive
         </p>
       </div>
@@ -246,7 +243,7 @@ export function Sidebar({
       {/* Resize handle. Not on touch: it lies over the right edge of the rail's 44 px press areas,
           and resizing by finger is rare */}
       <div
-        className="absolute right-0 top-0 z-50 hidden h-full w-1.5 cursor-col-resize select-none hover:bg-selection-bg/30 active:bg-selection-bg/50 transition-colors duration-150 md:block pointer-coarse:hidden"
+        className="absolute right-0 top-0 z-50 hidden h-full w-1.5 cursor-col-resize select-none hover:bg-selection-bg/30 active:bg-selection-bg/50 transition-colors duration-150 docked:pointer-fine:block"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

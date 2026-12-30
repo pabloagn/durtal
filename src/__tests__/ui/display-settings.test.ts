@@ -72,7 +72,7 @@ describe("display settings", () => {
 
   it("leaves the sidebar switch off phones, where the sidebar is a drawer", () => {
     const section = host.querySelector("#sidebar-collapsed")!.closest("section")!;
-    expect(section.className).toContain("max-md:hidden");
+    expect(section.className).toContain("hidden docked:block");
   });
 
   it("names everything Reset clears", () => {

@@ -13,7 +13,7 @@ export function SettingsNav() {
     // The 4px pad keeps a focused link's outline in view (SLN-1223)
     <nav
       aria-label="Settings"
-      className="md:sticky md:top-6 md:-m-1 md:max-h-[calc(100dvh-3rem+0.5rem)] md:self-start md:overflow-y-auto md:overscroll-contain md:p-1"
+      className="md:sticky md:top-6 md:-m-1 md:max-h-[calc(100dvh-3rem+0.5rem)] md:self-start md:overflow-y-auto md:overscroll-contain md:p-1 sideways:top-16 sideways:max-h-[calc(100dvh-5rem)]"
     >
       <ul className="flex flex-wrap gap-1 pointer-coarse:gap-2 md:flex-col md:gap-0.5">
         {SETTINGS_SECTIONS.map(({ href, label, icon: Icon }) => {

@@ -12,7 +12,7 @@ import { shortcutProps } from "@/lib/shortcuts/shortcuts";
 const BUTTON =
   "inline-flex h-11 w-11 items-center justify-center rounded-sm text-fg-secondary transition-colors duration-150 hover:bg-bg-tertiary/50 hover:text-fg-primary";
 
-/** The navigation bar below md: the sidebar opens from it as a drawer. */
+/** The phone navigation bar: the sidebar opens from it as a drawer. */
 export const MobileNavBar = forwardRef<
   HTMLButtonElement,
   { navOpen: boolean; onOpenNav: () => void; onSearch: () => void }
@@ -20,7 +20,7 @@ export const MobileNavBar = forwardRef<
   const mac = useIsMac();
   return (
     <header
-      className="glass-bar fixed inset-x-0 top-0 z-40 flex h-12 items-center border-b border-glass-border px-1 print:hidden md:hidden"
+      className="glass-bar fixed inset-x-0 top-0 z-40 flex h-12 items-center border-b border-glass-border px-1 print:hidden docked:hidden"
       // Behind the open drawer, the bar takes no focus
       inert={navOpen}
     >
