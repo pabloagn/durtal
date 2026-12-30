@@ -1,0 +1,210 @@
+"use client";
+
+import Link from "next/link";
+import { Skull } from "lucide-react";
+import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
+import { WORK_CARD, WORK_CARD_BODY } from "@/components/shared/work-card";
+import { CardHeading } from "@/components/shared/card-heading";
+import { RatingStars } from "@/components/shared/rating";
+import { FadeImage } from "@/components/shared/fade-image";
+import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
+import {
+  COVER_CHIP,
+  COVER_CHIP_ICON,
+  COVER_CORNER,
+  COVER_CHIP_TONE,
+} from "@/components/books/cover-chip";
+import { showImage } from "@/lib/shows/image";
+import type { Hit, Show } from "@/lib/shows/types";
+import {
+  AddShow,
+  Poster,
+  Star,
+  labels,
+  showHref,
+  Progress,
+  WatchNext,
+  code,
+  titleFor,
+} from "./common";
+import { useShows } from "./provider";
+
+export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
+  const inLibrary = saved && !saved.archived;
+  return (
+    <article className={WORK_CARD}>
+      <Link
+        href={showHref(hit)}
+        prefetch={false}
+        aria-label={hit.title}
+        className="absolute inset-0 z-10 rounded-sm"
+      />
+      <div className="relative cover-shadow">
+        <Poster hit={saved ?? hit} />
+        {saved?.anathema && (
+          <div className={COVER_CORNER.topLeft + " z-20"}>
+            <span
+              role="img"
+              aria-label="Anathema"
+              data-tooltip="Anathema"
+              className={COVER_CHIP}
+            >
+              <Skull
+                className={COVER_CHIP_ICON + " " + COVER_CHIP_TONE.red}
+                strokeWidth={1.5}
+              />
+            </span>
+          </div>
+        )}
+      </div>
+      <div className={WORK_CARD_BODY}>
+        <CardHeading
+          title={hit.title}
+          subtitle={
+            [hit.year, inLibrary ? labels[saved.statusLabel] : hit.job]
+              .filter(Boolean)
+              .join(" · ") || undefined
+          }
+          action={inLibrary ? <Star show={saved} /> : undefined}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {inLibrary ? (
+            <>
+              <span className="font-mono text-micro text-fg-secondary">
+                {saved.aired ? saved.count + " / " + saved.aired : saved.status}
+              </span>
+              {saved.rating && <RatingStars value={saved.rating} />}
+            </>
+          ) : (
+            <div className="relative z-20">
+              <AddShow compact hit={hit} restore={saved?.archived} />
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function ShowShelf({
+  title,
+  hits,
+  href,
+}: {
+  title?: string;
+  hits: Hit[];
+  href?: string;
+}) {
+  const { shows } = useShows();
+  if (!hits.length) return null;
+  const saved = new Map(shows.map((s) => [s.id, s]));
+  const cards = hits.map((hit) => (
+    <ShowCard key={hit.id} hit={hit} saved={saved.get(hit.id)} />
+  ));
+  return title ? (
+    <section>
+      <HorizontalCarousel title={title} titleHref={href}>
+        {cards.map((card) => (
+          <div key={card.key} className="carousel-card">
+            {card}
+          </div>
+        ))}
+      </HorizontalCarousel>
+    </section>
+  ) : (
+    <PhonePairGrid endOnFullRow={false}>{cards}</PhonePairGrid>
+  );
+}
+
+// The next episode gets a single obvious action. Never load a spoiler still
+// while protection is on, even under a blur or a CSS overlay.
+export function NextCard({
+  show,
+  lead = false,
+}: {
+  show: Show;
+  lead?: boolean;
+}) {
+  const { settings } = useShows();
+  const next = show.next;
+  if (!next) return null;
+  const hide =
+    settings.spoilers && !show.log.events.some((e) => e.episodeId === next.id);
+  const src = showImage(
+    (!hide && next.still) || show.backdrop || show.poster,
+    "wide",
+  );
+  return (
+    <article
+      className={
+        "relative isolate flex min-w-0 flex-col overflow-hidden rounded-sm border border-glass-border bg-bg-secondary " +
+        (lead ? "min-h-72 justify-end sm:min-h-80" : "")
+      }
+    >
+      <div
+        className={
+          lead
+            ? "absolute inset-0 -z-10"
+            : "relative aspect-video bg-bg-tertiary"
+        }
+      >
+        {src && (
+          <FadeImage
+            src={src}
+            alt=""
+            fallback={null}
+            loading={lead ? "eager" : "lazy"}
+            className="absolute inset-0 h-full w-full object-cover object-[center_34%]"
+          />
+        )}
+        {lead && (
+          <div className="absolute inset-0 bg-linear-to-t from-bg-primary via-bg-primary/85 to-transparent sm:bg-linear-to-r sm:from-bg-primary sm:via-bg-primary/80 sm:to-transparent" />
+        )}
+      </div>
+      <div
+        className={
+          lead
+            ? "mt-24 w-full max-w-lg space-y-4 p-5 sm:mt-0 sm:p-8"
+            : "flex flex-1 flex-col gap-3 p-4"
+        }
+      >
+        <div>
+          <div className="type-caption">
+            {show.statusLabel === "planned"
+              ? "From your watchlist"
+              : labels[show.statusLabel]}
+          </div>
+          <h3
+            className={
+              (lead ? "type-section-title" : "type-item-title") +
+              " mt-1 [overflow-wrap:anywhere]"
+            }
+          >
+            <Link
+              className="hover:text-fg-heading after:absolute after:inset-0"
+              href={showHref(show)}
+            >
+              {show.title}
+            </Link>
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-fg-primary">
+            <span className="font-mono">{code(next)}</span>
+            {!hide && next.title && " · " + titleFor(next, false)}
+            {next.runtime ? " · " + next.runtime + " min" : ""}
+          </p>
+        </div>
+        <div className="mt-auto space-y-4">
+          <Progress show={show} />
+          <div className="relative z-10 flex w-fit flex-wrap items-center gap-2">
+            <WatchNext show={show} />
+            {lead && (
+              <Link href={showHref(show)} className="row-chip">
+                Episodes
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
