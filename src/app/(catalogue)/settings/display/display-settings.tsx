@@ -219,7 +219,7 @@ export function DisplaySettings() {
       </SettingsIntro>
 
       {/* On a phone the sidebar is a drawer, which a collapsed width doesn't change */}
-      <SettingsGroup title="Sidebar" className="max-md:hidden">
+      <SettingsGroup title="Sidebar" className="hidden docked:block">
         <SidebarSetting />
       </SettingsGroup>
 

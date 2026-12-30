@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { NAV_SECTIONS } from "@/lib/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { useSidebarPreference } from "@/lib/hooks/use-sidebar-preference";
 import { SIDEBAR, sidebarExpandedWidth, sidebarWidth } from "@/lib/preferences";
@@ -140,7 +141,16 @@ describe("sidebar choices", () => {
     writeCookie(SIDEBAR.key, "56");
     act(() => root.render(createElement(Harness, { drawer: true })));
     expect(host.querySelector('button[aria-label="Close navigation"]')).not.toBeNull();
-    expect(host.querySelector('a[href="/library"]')?.textContent).toBe("Books");
+    const links = [...host.querySelectorAll("nav a")];
+    expect(links.map(link => link.textContent)).toEqual(NAV_SECTIONS.map(section => section.label));
+    const labels = [...links.map(link => link.lastElementChild!),
+      host.querySelector('button[aria-label="Search"] > span:nth-child(2)')!,
+      host.querySelector("aside > div > p")!];
+    for (const label of labels) {
+      expect(label.classList.contains("flex-1"), label.outerHTML).toBe(true);
+      expect(label.classList.contains("truncate")).toBe(false);
+      expect(label.className).not.toContain("invisible");
+    }
   });
 
   it("rejects corrupt widths and never restores the rail as an expanded width", () => {

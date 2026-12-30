@@ -17,8 +17,8 @@ import { acquireSurface, hasOpenSurface, type SurfaceLease } from "@/lib/ui/surf
 /** Reader view: /reader/{ebookId}, full viewport, no sidebar (the reading view, eBooks sub-issue 3) */
 const READER_VIEW_RE = /^\/reader\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i;
 
-/** Below Tailwind `md` the sidebar is a drawer, opened from the phone navigation bar. */
-const PHONE_QUERY = "(max-width: 767.98px)";
+/** The inverse of the docked CSS variant, including phones held sideways. */
+const PHONE_QUERY = "(width < 48rem), (pointer: coarse) and (max-height: 600px)";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -31,7 +31,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const restoreFocusRef = useRef(false);
   const { width: effectiveWidth, setWidth, toggle } = useSidebarPreference();
 
-  // The drawer exists below md only: it closes when the screen grows past md
+  // Close the drawer when the sidebar docks.
   useEffect(() => {
     const query = window.matchMedia(PHONE_QUERY);
     const update = () => {
@@ -148,7 +148,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {navOpen && (
           <div
             aria-hidden="true"
-            className="glass-veil fixed inset-0 z-40 md:hidden"
+            className="glass-veil fixed inset-0 z-40 docked:hidden"
             onClick={closeNav}
           />
         )}
@@ -162,8 +162,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           onDrawerClose={closeNav}
         />
         <main
-          // Below md the page takes the full width, under the phone navigation bar
-          className="min-h-dvh pt-12 transition-[margin-left] duration-200 md:ml-(--sidebar-w) md:pt-0 print:ml-0 print:min-h-0 print:pt-0 print:transition-none"
+          // With a drawer the page takes the full width, under the phone navigation bar
+          className="min-h-dvh pt-12 transition-[margin-left] duration-200 docked:ml-(--sidebar-w) docked:pt-0 print:ml-0 print:min-h-0 print:pt-0 print:transition-none"
           style={{ "--sidebar-w": `${effectiveWidth}px` } as React.CSSProperties}
           inert={navOpen}
         >

@@ -95,7 +95,7 @@ describe("the provenance board with an order open", () => {
     mount(shell());
     act(() => card("o1").click());
     const sheet = host.querySelector("[data-order-sheet]")!;
-    expect(sheet.className.split(" ")).toEqual(expect.arrayContaining(["glass", "fixed", "inset-x-0", "top-12", "overflow-hidden", "md:left-(--sidebar-w)", "md:top-0"]));
+    expect(sheet.className.split(" ")).toEqual(expect.arrayContaining(["glass", "fixed", "inset-x-0", "top-12", "overflow-hidden", "docked:left-(--sidebar-w)", "docked:top-0"]));
     expect(host.querySelector("[data-pipeline]")!.closest("[inert]")).not.toBeNull();
     expect(document.activeElement?.textContent).toBe("Order details");
     act(() => button("Close").click());
