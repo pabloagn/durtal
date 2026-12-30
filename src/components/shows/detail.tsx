@@ -60,7 +60,9 @@ export function ShowDetail({ id }: { id: number }) {
   const { shows, error, loading, reload } = useShows();
   const saved = shows.find((s) => s.id === id);
   const preview = useLookup<ShowData>(
-    !saved && !loading && !error ? "/api/shows/preview/" + id : null,
+    !saved && !loading && !error
+      ? "/api/shows/preview/" + id + "?summary=1"
+      : null,
   );
   const show = saved ?? preview.data;
   return (
@@ -426,7 +428,7 @@ function Tracking({ show, onReview }: { show: Show; onReview: () => void }) {
             }).catch(() => {})
           }
         />
-        <Button variant="ghost" size="sm" onClick={onReview}>
+        <Button size="sm" onClick={onReview}>
           {review ? "Edit review" : "Write a review"}
         </Button>
       </div>

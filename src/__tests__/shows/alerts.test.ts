@@ -138,6 +138,16 @@ it("respects each group's opt-out, keeps the baseline current, and skips checks 
       begin(),
     ).notices,
   ).toEqual([]);
+  const started = {
+    ...planned,
+    log: {
+      ...planned.log,
+      events: [{ id: "seen", episodeId: "10", watchedOn: null }],
+    },
+  };
+  expect(
+    alertCheck([started], { ...settings, watchlist: false, actors: false }),
+  ).toBe("series=1");
   for (const show of [
     { ...base, archived: true },
     ...(["paused", "dropped"] as const).map((shelf) => ({

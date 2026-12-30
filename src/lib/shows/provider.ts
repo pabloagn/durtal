@@ -4,13 +4,19 @@ import { ExternalFetchError } from "@/lib/api/external-fetch";
 import { LookupSessionCache } from "@/lib/reader/lookup/session-cache";
 import { imagePath } from "./image";
 import { tvMetadata, type TmdbClient, type TmdbRecord } from "./tmdb";
-import type { ShowCredit, ShowData, PersonData, Hit } from "./types";
+import type {
+  ShowCredit,
+  ShowData,
+  PersonData,
+  Hit,
+  ShowSearch,
+} from "./types";
 
 type Details = TmdbRecord<"show">;
 type Season = TmdbRecord<"season">;
 type Person = Details["created_by"][number];
 type Work = TmdbRecord<"filmography">["cast"][number];
-type Search = { shows: Hit[]; people: Hit[]; page: number; pages: number };
+type SearchPage = { hits: Hit[]; pages: number };
 
 class Unconfigured extends Error {}
 function client() {
@@ -41,7 +47,9 @@ function cache<T>(validFor: number) {
   };
 }
 const showCache = cache<ShowData>(15 * 60_000);
-const searchCache = cache<Search>(90_000);
+// A preview can warm the series lookup, never the saved episode timeline.
+const seriesCache = cache<Details>(2 * 60_000);
+const searchCache = cache<SearchPage>(90_000);
 const personCache = cache<PersonData>(30 * 60_000);
 
 function year(date: string | null | undefined) {
@@ -71,36 +79,46 @@ function creditHit(work: Work): Hit {
     media: work.media_type,
   };
 }
-export async function searchShows(text: string, page = 1): Promise<Search> {
+export async function searchShows(text: string, page = 1): Promise<ShowSearch> {
   const source = client();
   const query = text.trim().replace(/\s+/g, " ");
-  return searchCache(JSON.stringify([query.toLowerCase(), page]), async () => {
-    const [shows, people] = await Promise.all(
-      query
-        ? ([
-            source.searchShows(query, page),
-            source.searchPeople(query, page),
-          ] as const)
-        : ([source.trending(page), null] as const),
-    );
-    return {
-      shows: shows.results.map(tvHit),
-      people:
-        people?.results.map((p) => ({
-          id: p.id,
-          title: p.name,
-          poster: imagePath(p.profile_path),
-          year: null,
-          job: p.known_for_department ?? undefined,
-          media: "person" as const,
-        })) ?? [],
-      page,
-      pages: Math.min(
-        500,
-        Math.max(shows.total_pages ?? 1, people?.total_pages ?? 1),
-      ),
-    };
+  // Cache successful categories separately. Retrying a partial search only
+  // requests the missing category, never replacing a result with an error.
+  const key = JSON.stringify([query.toLowerCase(), page]);
+  const titles = searchCache("shows:" + key, async () => {
+    const result = query
+      ? await source.searchShows(query, page)
+      : await source.trending(page);
+    return { hits: result.results.map(tvHit), pages: result.total_pages ?? 1 };
   });
+  const names = query
+    ? searchCache("people:" + key, async () => {
+        const result = await source.searchPeople(query, page);
+        return {
+          hits: result.results.map((p) => ({
+            id: p.id,
+            title: p.name,
+            poster: imagePath(p.profile_path),
+            year: null,
+            job: p.known_for_department ?? undefined,
+            media: "person" as const,
+          })),
+          pages: result.total_pages ?? 1,
+        };
+      })
+    : null;
+  const [series, persons] = await Promise.allSettled([titles, names]);
+  if (series.status === "rejected" && (!names || persons.status === "rejected"))
+    throw series.reason;
+  const shows = series.status === "fulfilled" ? series.value : null;
+  const people = persons.status === "fulfilled" ? persons.value : null;
+  return {
+    shows: shows?.hits ?? [],
+    people: people?.hits ?? [],
+    page,
+    pages: Math.min(500, Math.max(page, shows?.pages ?? 1, people?.pages ?? 1)),
+    unavailable: !shows ? "shows" : names && !people ? "people" : undefined,
+  };
 }
 
 export async function fetchPerson(id: number): Promise<PersonData> {
@@ -316,23 +334,40 @@ const art = (
   ),
 ];
 
-async function collect(source: TmdbClient, id: number): Promise<ShowData> {
+async function collect(
+  source: TmdbClient,
+  id: number,
+  mode: "summary" | "full" | "refresh",
+): Promise<ShowData> {
   const controller = new AbortController();
   const signal = AbortSignal.any([
     controller.signal,
     AbortSignal.timeout(90_000),
   ]);
   try {
-    const info = await source.show(id, signal, true);
+    const info = await seriesCache(
+      String(id),
+      () => source.show(id, signal, true),
+      mode === "refresh",
+    );
     const numbers = [...info.seasons].sort(
       (a, b) => a.season_number - b.season_number,
     );
-    const seasons = await parallel(numbers, 4, async (descriptor) => {
-      const result = await source.season(id, descriptor.season_number, signal);
-      if (result.id !== descriptor.id)
-        throw new Error("Unexpected TMDB season");
-      return result;
-    });
+    const summary = mode === "summary";
+    const seasons = await parallel(
+      summary ? [] : numbers,
+      4,
+      async (descriptor) => {
+        const result = await source.season(
+          id,
+          descriptor.season_number,
+          signal,
+        );
+        if (result.id !== descriptor.id)
+          throw new Error("Unexpected TMDB season");
+        return result;
+      },
+    );
     const episodeCredits = await parallel(seasons, 2, (s) =>
       resolveCast(source, id, s, signal),
     );
@@ -392,7 +427,7 @@ async function collect(source: TmdbClient, id: number): Promise<ShowData> {
         info.status === "Ended" ||
         info.status === "Canceled" ||
         info.status === "Cancelled",
-      seasons: seasons.map((s) => ({
+      seasons: (summary ? numbers : seasons).map((s) => ({
         id: String(s.id),
         number: s.season_number,
         title: s.name,
@@ -413,11 +448,16 @@ async function collect(source: TmdbClient, id: number): Promise<ShowData> {
         imdb && /^tt\d+$/.test(imdb)
           ? "https://www.imdb.com/title/" + imdb + "/"
           : null,
-      extra: { details: info, seasons, episodeCredits },
+      extra: summary ? undefined : { details: info, seasons, episodeCredits },
     };
   } finally {
     controller.abort();
   }
+}
+
+/** Unsaved previews have series credits and season descriptions only. */
+export function fetchShowSummary(id: number) {
+  return collect(client(), id, "summary");
 }
 
 export async function fetchShow(
@@ -425,7 +465,11 @@ export async function fetchShow(
   options: { refresh?: boolean } = {},
 ): Promise<ShowData> {
   const source = client();
-  return showCache(String(id), () => collect(source, id), options.refresh);
+  return showCache(
+    String(id),
+    () => collect(source, id, options.refresh ? "refresh" : "full"),
+    options.refresh,
+  );
 }
 
 /** The public endpoints never echo provider errors, request details or credentials. */

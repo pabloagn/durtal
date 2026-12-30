@@ -67,18 +67,7 @@ export function ShowAlerts() {
         read(),
         updates,
       );
-      const ids = updates
-        ? changedSchedules(shows, settings, updates).filter(
-            (id) => state.refreshed?.[id] !== today,
-          )
-        : [];
-      if (updates) {
-        state.checked = stamp;
-        state.refreshed ??= {};
-        for (const id of ids) state.refreshed[id] = today;
-      }
       write(state);
-      if (ids.length) void refreshSchedules(ids);
       for (const { id, title, description, showId } of notices) {
         if (!getEntries().some((n) => n.id === id))
           record({
@@ -91,21 +80,61 @@ export function ShowAlerts() {
       }
       return state;
     }
-    if (update().checked === stamp || !query) return;
+    // Retry on a later visible visit, at most twice a day. A local refresh
+    // can re-render this component before the sync promise settles.
+    function ready(state: AlertHistory) {
+      if (state.checked === stamp) return false;
+      const attempt = state.attempt;
+      return (
+        attempt?.stamp !== stamp ||
+        (attempt.count < 3 && attempt.retryAt <= Date.now())
+      );
+    }
+    if (!ready(update()) || !query) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      if (read().checked === stamp) return;
+      const prior = read();
+      if (!ready(prior) || document.hidden) return;
+      const count =
+        prior.attempt?.stamp === stamp ? prior.attempt.count + 1 : 1;
+      const attempt = {
+        stamp,
+        count,
+        retryAt: Date.now() + (count === 1 ? 5 : 30) * 60_000,
+      };
       try {
         const response = await fetch("/api/shows/alerts?" + query, {
           signal: controller.signal,
           cache: "no-store",
         });
-        if (response.ok) {
-          const updates: AlertUpdates = await response.json();
-          if (!controller.signal.aborted && !document.hidden) update(updates);
+        if (!response.ok) throw new Error("Schedule check unavailable");
+        const updates: AlertUpdates = await response.json();
+        if (controller.signal.aborted || document.hidden || !ready(read()))
+          return;
+        const state = update(updates);
+        const ids = changedSchedules(shows, settings, updates).filter(
+          (id) => state.refreshed?.[id] !== today,
+        );
+        write({ ...state, attempt });
+        const synced = ids.length ? await refreshSchedules(ids) : [];
+        // Preserve any new observations made by the reload or another tab.
+        const latest = read();
+        if (latest.attempt?.stamp !== stamp || latest.attempt.count !== count)
+          return;
+        latest.refreshed ??= {};
+        for (const id of synced) latest.refreshed[id] = today;
+        if (
+          !updates.partial &&
+          ids.every((id) => latest.refreshed?.[id] === today)
+        ) {
+          latest.checked = stamp;
+          delete latest.attempt;
         }
+        write(latest);
       } catch {
-        /* The inbox and saved air dates still work offline. */
+        // Navigating away before receiving a response costs no retry.
+        if (!controller.signal.aborted && ready(read()))
+          write({ ...read(), attempt });
       }
     }, 500);
     return () => {

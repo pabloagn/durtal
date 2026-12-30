@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -294,7 +295,7 @@ export async function getPersonCredits(
     select * from (
       select c.id, w.id as "workId", w.title, w.slug, w.kind, null::uuid as "editionId", r.id as "roleId", r.label as role,
         c.credited_as as "creditedAs", c.attribution, c.characters, c.sort_order as "sortOrder"
-      from work_credits c join works w on w.id=c.work_id join credit_roles r on r.id=c.role_id where c.person_id=${personId}::uuid
+      from work_credits c join works w on w.id=c.work_id join credit_roles r on r.id=c.role_id where c.person_id=${personId}::uuid and ${visibleWork(sql`c.work_id`)}
       union all
       select c.id,w.id,w.title,w.slug,w.kind,null::uuid,r.id,r.label,c.credited_as,c.attribution,'{}'::text[],c.sort_order
       from work_authors c join works w on w.id=c.work_id join credit_roles r on r.kind='book' and r.level='work' and r.legacy_role=c.role where c.author_id=${personId}::uuid

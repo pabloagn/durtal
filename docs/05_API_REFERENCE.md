@@ -1507,3 +1507,16 @@ shows a persistent export warning when the count is nonzero, including when the
 courtesy preflight notice could not load. The file remains downloadable and no
 stored IDs are changed. Goodreads person/author identifiers use their existing,
 separate registry behavior.
+
+### Shows
+
+These routes keep the TMDB read token on the server. Replies are private and uncached in the browser.
+
+| Route | Behaviour |
+| --- | --- |
+| `GET /api/shows/search` | Search TV and People together by `q` and `page`. An empty query shows weekly trends. |
+| `GET /api/shows/preview/[id]` | Read a series by numeric TMDB ID, including seasons, roles, images and streaming options. Use `summary=1` to preview aggregate credits and season summaries in one request. Neither mode saves a show. |
+| `GET /api/shows/person/[id]` | Return the person, combined credits and a link to their existing Durtal record when available. |
+| `GET /api/shows/alerts` | Check a rotating group of tracked series and favourite performers. The client compares the results with its last visit. |
+| `GET /api/shows/library` | Return saved and removed shows, collections and the current app date. Supply `detail` with a TMDB ID to include full episode text, images and provider offers for that show. Raw provider snapshots stay on the server. |
+| `POST /api/shows/library` | Submit JSON with an action, request UUID and current revision for edits. Library additions, schedules, viewings, reviews, tags, lists, marks, artwork, backups, removal and restoration are atomic per show. Deletion requires prior removal. Invalid input returns 400 and stale edits return 409. |

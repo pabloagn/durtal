@@ -237,23 +237,64 @@ it("checks ambiguous season memberships against individual episode credits", asy
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 it("fails closed on a mismatched or duplicate episode instead of replacing a good snapshot", async () => {
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(json({ ...show, id: 123 }))
-    .mockResolvedValueOnce(
-      json({ ...season, episodes: [season.episodes[0], season.episodes[0]] }),
-    );
+  const responses = [
+    { ...season, episodes: [season.episodes[0], season.episodes[0]] },
+    { ...season, id: 999 },
+    season,
+  ];
+  const fetch = vi.fn(async (url: URL) =>
+    json(
+      url.pathname.endsWith("/season/1")
+        ? responses.shift()
+        : { ...show, id: 123 },
+    ),
+  );
   vi.stubGlobal("fetch", fetch);
   expect((await preview(get(), params(123))).status).toBe(502);
-  fetch
-    .mockResolvedValueOnce(json({ ...show, id: 123 }))
-    .mockResolvedValueOnce(json({ ...season, id: 999 }));
   expect((await preview(get(), params(123))).status).toBe(502);
-  fetch
-    .mockResolvedValueOnce(json({ ...show, id: 123 }))
-    .mockResolvedValueOnce(json(season));
   expect((await preview(get(), params(123))).status).toBe(200);
 });
+
+it("previews a series in one request and fetches all episodes on save without repeating the series lookup", async () => {
+  const fetch = vi.fn(async (url: URL) =>
+    json(url.pathname.endsWith("/season/1") ? season : { ...show, id: 124 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const response = await preview(get("preview/124?summary=1"), params(124));
+  expect(response.status).toBe(200);
+  const summary: ShowData = await response.json();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(summary.extra).toBeUndefined();
+  expect(summary).toMatchObject({
+    id: 124,
+    seasons: [{ id: "842", number: 1, title: "One" }],
+    episodes: [],
+    providers: { NL: { stream: ["Stream"] } },
+    posters: ["/default.jpg", "/other.jpg"],
+    credits: expect.arrayContaining([
+      expect.objectContaining({ job: "Actor", name: actor.name, count: 2 }),
+      expect.objectContaining({ job: "Writer", name: writer.name }),
+    ]),
+  });
+  expect(summary.credits.some((c) => c.episodes)).toBe(false);
+  const saved = await fetchShow(124);
+  expect(saved.episodes.map((e) => e.id)).toEqual(["338", "339"]);
+  expect(saved.extra?.details).toMatchObject({ id: 124 });
+  expect(
+    saved.credits.some(
+      (c) => c.job === "Guest Star" && c.episodes?.includes("339"),
+    ),
+  ).toBe(true);
+  const full = await preview(get("preview/124"), params(124));
+  expect((await full.json()).episodes).toHaveLength(2);
+  expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual([
+    "/3/tv/124",
+    "/3/tv/124/season/1",
+  ]);
+  await fetchShow(124, { refresh: true });
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
 it("links a credited person to their shared identity and retains distinct roles and media with overlapping IDs", async () => {
   const fetch = vi.fn(async () =>
     json({
@@ -309,4 +350,80 @@ it("constructs only TMDB image URLs with supported relative paths", () => {
   expect(showImage("/authorized.png", "wide")).toBe(
     "https://image.tmdb.org/t/p/w1280/authorized.png",
   );
+});
+
+it.each(["people", "shows"] as const)(
+  "retains successful results and retries only the missing %s search",
+  async (unavailable) => {
+    const fetch = vi.fn(async (url: URL) => {
+      const category = url.pathname.endsWith("/tv") ? "shows" : "people";
+      if (category === unavailable && failing)
+        return new Response("test-token", { status: 429 });
+      return json({
+        results: [category === "shows" ? show : person],
+        total_pages: 3,
+      });
+    });
+    let failing = true;
+    vi.stubGlobal("fetch", fetch);
+    const url = "search?q=partial-" + unavailable;
+    const first = await discover(get(url));
+    expect(first.status).toBe(200);
+    const result = await first.json();
+    expect(result.unavailable).toBe(unavailable);
+    expect(result[unavailable]).toEqual([]);
+    expect(result[unavailable === "shows" ? "people" : "shows"]).toHaveLength(
+      1,
+    );
+    expect(JSON.stringify(result)).not.toContain("test-token");
+    failing = false;
+    const retried = await (await discover(get(url))).json();
+    expect(retried.unavailable).toBeUndefined();
+    expect(retried).toMatchObject({
+      shows: [{ id: 121 }],
+      people: [{ id: 575 }],
+      pages: 3,
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("keeps a failed search or trending request distinct from a valid empty result", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("test-token", { status: 429 })),
+  );
+  for (const path of ["search?q=both-failed", "search?page=7"]) {
+    const result = await discover(get(path));
+    expect(result.status).toBe(429);
+    expect(await result.text()).not.toContain("test-token");
+  }
+});
+
+it("keeps an episode with missing metadata, without making up air dates or accepting invalid dates", async () => {
+  const sparse = {
+    ...season,
+    episodes: season.episodes.map((e, i) => ({
+      ...e,
+      name: i ? undefined : null,
+      air_date: i ? undefined : null,
+    })),
+  };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...show, id: 711 }))
+    .mockResolvedValueOnce(json(sparse))
+    .mockResolvedValueOnce(json({ ...show, id: 712 }))
+    .mockResolvedValueOnce(
+      json({
+        ...sparse,
+        episodes: [{ ...sparse.episodes[0], air_date: "2027-02-30" }],
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  expect((await fetchShow(711)).episodes).toMatchObject([
+    { id: "338", title: "Episode 1", airDate: null },
+    { id: "339", title: "Episode 2", airDate: null },
+  ]);
+  await expect(fetchShow(712)).rejects.toThrow("Unexpected TMDB response");
 });

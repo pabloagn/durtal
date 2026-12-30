@@ -70,7 +70,7 @@ export async function loadRelatedTiles(
     where w.id in (${sql.join(
       ids.map((id) => sql`${id}::uuid`),
       sql`, `,
-    )}) and w.kind<>'book'
+    )}) and w.kind<>'book' and (w.kind<>'show' or not tv.archived)
   `),
   );
   return new Map(

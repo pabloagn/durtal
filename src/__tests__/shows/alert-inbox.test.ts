@@ -32,7 +32,9 @@ beforeEach(() => {
   localStorage.clear();
   resetForTests();
   context.shows = [tracked()];
-  context.refreshSchedules.mockClear();
+  context.refreshSchedules
+    .mockReset()
+    .mockImplementation(async (ids: number[]) => ids);
   root = createRoot(document.createElement("div"));
 });
 afterEach(() => {
@@ -90,4 +92,58 @@ it("still compares saved dates offline and never requests a refresh after a fail
   await visit();
   expect(getEntries()[0].description).toBe("Season 1, episode 2 has aired.");
   expect(context.refreshSchedules).not.toHaveBeenCalled();
+});
+
+it("retries interrupted syncs on a later visible visit and skips the IDs that succeeded", async () => {
+  const other = { ...tracked(), id: 99 };
+  context.shows = [tracked(), other];
+  const fetch = vi.fn(async () =>
+    Response.json({
+      series: [88, 99].map((id) => ({
+        id,
+        status: "Ended",
+        season: 2,
+        episodes: [],
+      })),
+      people: [],
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  context.refreshSchedules.mockResolvedValueOnce([88]);
+  await visit();
+  expect(context.refreshSchedules).toHaveBeenNthCalledWith(1, [88, 99]);
+  act(() => root.render(null));
+  await visit();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  act(() => root.render(null));
+  await visit();
+  expect(context.refreshSchedules).toHaveBeenNthCalledWith(2, [99]);
+  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  act(() => root.render(null));
+  await visit();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(getEntries()).toHaveLength(2);
+});
+
+it("limits failed and partial checks to two retries and keeps the result of a partial check", async () => {
+  const fetch = vi
+    .fn(async () =>
+      Response.json({
+        series: [{ id: 88, status: "Ended", season: 2, episodes: [] }],
+        people: [],
+        partial: true,
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 502 }));
+  vi.stubGlobal("fetch", fetch);
+  await visit();
+  for (const minutes of [1, 5, 30, 60, 60]) {
+    await vi.advanceTimersByTimeAsync(minutes * 60_000);
+    act(() => root.render(null));
+    await visit();
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(context.refreshSchedules).toHaveBeenCalledTimes(1);
+  expect(getEntries()).toHaveLength(1);
 });

@@ -82,7 +82,7 @@ export async function getTaxonomyBrowsePage(
         coalesce(c.n,0)::int as "childCount",coalesce(l.n,0)::int as "entityCount",coalesce(l.all_n,0)::int as "linkCount"
       from ${sql.identifier(storage.table)} i
       left join (${children}) c on c.parent_id=i.id
-      left join (select item_id,count(*) filter(where kind in (${sql.join(
+      left join (select item_id,count(*) filter(where visible and kind in (${sql.join(
         kinds.map((k) => sql`${k}`),
         sql`,`,
       )})) n,count(*) all_n from (${linkRows(storage, WORK_KINDS)}) links group by item_id) l on l.item_id=i.id
@@ -148,7 +148,7 @@ export async function getTaxonomyTerm(familySlug: string, itemSlug: string) {
     family_items as (select i.id,i.name,coalesce(i.slug,i.id::text) slug,${parent} as parent from ${sql.identifier(s.table)} i where ${familyItemCondition(s, family.id)}),
     ancestors as (select *,1 as depth,array[id] path from family_items where id=(select "parentId" from selected) union all select p.*,a.depth+1,a.path||p.id from family_items p join ancestors a on p.id=a.parent where not p.id=any(a.path)),
     descendants as (select id,array[id] path from family_items where parent=(select id from selected) union all select c.id,d.path||c.id from family_items c join descendants d on c.parent=d.id where not c.id=any(d.path)),
-    links as materialized (select * from (${linkRows(s, kinds)}) l where level=${family.entityLevel}),
+    links as materialized (select * from (${linkRows(s, kinds)}) l where l.visible and level=${family.entityLevel}),
     counts as (select kind,count(distinct owner_id)::int count from links where item_id=(select id from selected) group by kind)
     select selected.*,coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'slug',slug) order by depth desc) from ancestors),'[]'::jsonb) parents,
       coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'slug',slug) order by name,id) from family_items where parent=(select id from selected)),'[]'::jsonb) children,

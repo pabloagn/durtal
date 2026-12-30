@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
@@ -35,6 +36,7 @@ export function Credits({
   const visible =
     protectedCast && !reveal ? credits.filter((c) => !isActor(c)) : credits;
   const people = grouped(visible);
+  const RevealIcon = reveal ? EyeOff : Eye;
   if (!credits.length) return null;
   return (
     <section>
@@ -59,12 +61,13 @@ export function Credits({
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {people.length > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => setAll(true)}>
+          <Button size="sm" onClick={() => setAll(true)}>
             See all {people.length} {people.length === 1 ? "person" : "people"}
           </Button>
         )}
         {protectedCast && (
           <Button variant="ghost" size="sm" onClick={() => setReveal(!reveal)}>
+            <RevealIcon strokeWidth={1.5} />
             {reveal ? "Hide cast" : "Reveal cast"}
           </Button>
         )}
@@ -106,7 +109,8 @@ function CreditIndex({
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="min-w-[min(14rem,100%)] flex-1">
           <SearchField
-            placeholder="Find a name, role or character…"
+            label="Find a name, role or character…"
+            placeholder="Name or role…"
             value={query}
             onChange={setQuery}
           />

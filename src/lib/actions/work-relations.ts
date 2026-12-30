@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -149,7 +150,7 @@ export async function searchWorksForRelation(input: {
       where w.kind in (${sql.join(
         kinds.map((kind) => sql`${kind}`),
         sql`, `,
-      )}) and w.id <> ${excludeId}::uuid ${match ? sql`and ${match}` : sql``}
+      )}) and w.id <> ${excludeId}::uuid and ${visibleWork(sql`w.id`)} ${match ? sql`and ${match}` : sql``}
       order by lower(w.title), w.id limit 8`),
   );
   return rows;
@@ -228,7 +229,7 @@ export async function createWorkRelation(input: WorkRelationInput) {
   const ends = await db
     .select({ id: works.id, kind: works.kind, title: works.title })
     .from(works)
-    .where(sql`${works.id} in (${v.fromWorkId}::uuid, ${v.toWorkId}::uuid)`);
+    .where(sql`${works.id} in (${v.fromWorkId}::uuid, ${v.toWorkId}::uuid) and ${visibleWork(works.id)}`);
   const from = ends.find((w) => w.id === v.fromWorkId);
   const to = ends.find((w) => w.id === v.toWorkId);
   if (!from || !to) throw new ExpectedActionError("Work not found");

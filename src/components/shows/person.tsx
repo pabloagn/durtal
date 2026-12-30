@@ -1,0 +1,203 @@
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { Dialog } from "@/components/ui/dialog";
+import { SectionHeading } from "@/components/shared/section-heading";
+import { Prose } from "@/components/shared/prose";
+import { Button, buttonClass } from "@/components/ui/button";
+import { useShows } from "./provider";
+import {
+  Portrait,
+  Poster,
+  useLookup,
+  showHref,
+  AddShow,
+  LoadError,
+} from "./common";
+import type { PersonData } from "@/lib/shows/types";
+
+export function ShowPerson({
+  id,
+  onClose,
+}: {
+  id: number;
+  onClose: () => void;
+}) {
+  const { data, error, retry } = useLookup<PersonData>(
+    "/api/shows/person/" + id,
+  );
+  const { shows, settings } = useShows();
+  const [film, setFilm] = useState(false);
+  const [limit, setLimit] = useState(18);
+  const [reveal, setReveal] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const related = shows.filter(
+    (s) => !s.archived && s.credits.some((c) => c.id === id),
+  );
+  const seen = related.filter((show) =>
+    show.credits.some(
+      (c) =>
+        c.id === id &&
+        c.episodes?.some((e) => show.log.events.some((w) => w.episodeId === e)),
+    ),
+  );
+  const credits =
+    data?.credits.filter((c) => c.media === (film ? "movie" : "tv")) ?? [];
+  const hide = settings.spoilers && !reveal;
+  return (
+    <Dialog
+      open
+      title={data?.name ?? "Person"}
+      onClose={onClose}
+      className="max-w-3xl"
+    >
+      {error ? (
+        <LoadError error={error} retry={retry} />
+      ) : !data ? (
+        <p role="status" className="text-sm text-fg-secondary">
+          Loading credits…
+        </p>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex items-start gap-4">
+            <div className="w-20 shrink-0 sm:w-32">
+              <Portrait name={data.name} photo={data.photo} />
+            </div>
+            <div className="min-w-0 space-y-3">
+              {data.href && (
+                <Link
+                  prefetch={false}
+                  className={buttonClass("secondary", "sm")}
+                  href={data.href}
+                >
+                  Open in People
+                </Link>
+              )}
+              {data.biography && (
+                <div>
+                  <Prose>
+                    {expanded || data.biography.length <= 320
+                      ? data.biography
+                      : data.biography.slice(0, 320).replace(/\s+\S*$/, "") +
+                        "…"}
+                  </Prose>
+                  {data.biography.length > 320 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-ml-2.5"
+                      onClick={() => setExpanded(!expanded)}
+                    >
+                      {expanded ? "Less" : "Full biography"}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          {seen.length > 0 && (
+            <section>
+              <SectionHeading title="Seen in" count={seen.length} />
+              <div className="flex flex-wrap gap-2">
+                {seen.map((s) => (
+                  <Link
+                    className="row-chip"
+                    href={showHref(s)}
+                    key={s.id}
+                    prefetch={false}
+                  >
+                    {s.title}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+          <section>
+            <SectionHeading title="Filmography" count={credits.length} />
+            <div className="mb-4 flex flex-wrap gap-2">
+              {["Shows", "Films"].map((name, i) => (
+                <Button
+                  key={name}
+                  size="sm"
+                  aria-pressed={film === !!i}
+                  variant={film === !!i ? "primary" : "secondary"}
+                  onClick={() => {
+                    setFilm(!!i);
+                    setLimit(18);
+                  }}
+                >
+                  {name}
+                </Button>
+              ))}
+              {settings.spoilers && !film && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReveal(!reveal)}
+                >
+                  {hide ? "Reveal roles" : "Hide roles"}
+                </Button>
+              )}
+            </div>
+            {!credits.length && (
+              <p className="text-sm text-fg-secondary">No credits listed.</p>
+            )}
+            <ul className="divide-y divide-glass-border">
+              {credits.slice(0, limit).map((hit) => {
+                const saved = !film && shows.find((s) => s.id === hit.id);
+                const title = (
+                  <>
+                    <div className="w-10 shrink-0">
+                      <Poster hit={hit} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm text-fg-primary [overflow-wrap:anywhere]">
+                        {hit.title}
+                      </p>
+                      <p className="text-xs text-fg-secondary">
+                        {[hit.year, film || !hide ? hit.job : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                  </>
+                );
+                return (
+                  <li
+                    key={hit.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2"
+                  >
+                    {film ? (
+                      <a
+                        className="flex min-w-0 flex-1 items-center gap-3"
+                        href={"https://www.themoviedb.org/movie/" + hit.id}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {title}
+                      </a>
+                    ) : (
+                      <Link
+                        className="flex min-w-0 flex-1 items-center gap-3"
+                        prefetch={false}
+                        href={showHref(hit)}
+                      >
+                        {title}
+                      </Link>
+                    )}
+                    {!film && (!saved || saved.archived) && (
+                      <AddShow compact hit={hit} restore={!!saved} />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {credits.length > limit && (
+              <Button onClick={() => setLimit(limit + 30)}>Show more</Button>
+            )}
+          </section>
+        </div>
+      )}
+    </Dialog>
+  );
+}

@@ -1,0 +1,48 @@
+import { crossOriginRefusal } from "@/lib/api/same-origin";
+import { library, saveShow } from "@/lib/shows/store";
+import { requestSchema, ShowError } from "@/lib/shows/tracking";
+import { ExternalFetchError } from "@/lib/api/external-fetch";
+import { CACHE_TAGS, invalidate } from "@/lib/cache";
+import { revalidatePath } from "next/cache";
+export const dynamic = "force-dynamic";
+const json = (body: unknown, status = 200) =>
+  Response.json(body, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+export async function GET(request: Request) {
+  const detail = Number(new URL(request.url).searchParams.get("detail"));
+  return json(await library(detail));
+}
+export async function POST(request: Request) {
+  const refused = crossOriginRefusal(request);
+  if (refused) return refused;
+  if (!request.headers.get("content-type")?.startsWith("application/json"))
+    return json({ error: "Expected JSON." }, 415);
+  const parsed = requestSchema.safeParse(
+    await request.json().catch(() => null),
+  );
+  if (!parsed.success)
+    return json({ error: "Check the values and try again." }, 400);
+  try {
+    await saveShow(parsed.data);
+    revalidatePath("/shows", "layout");
+    for (const route of ["/", "/collections", "/people"]) revalidatePath(route);
+    if (parsed.data.action.type === "sync")
+      return new Response(null, { status: 204 });
+    const { action } = parsed.data;
+    if (action.type === "import" || (action.type === "edit" && action.tags))
+      invalidate(CACHE_TAGS.keywords);
+    const id = action.id;
+    return json(await library(id, id));
+  } catch (error) {
+    if (error instanceof ShowError) return json({ error: error.message }, 409);
+    if (error instanceof ExternalFetchError)
+      return json({ error: "TMDB is unavailable. Try again later." }, 502);
+    // Query exceptions can include bound parameters. Never log personal data.
+    return json(
+      { error: "Could not save this change. Reload and try again." },
+      500,
+    );
+  }
+}

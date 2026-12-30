@@ -8,10 +8,10 @@ import path from "path";
 const read = (file: string) => readFileSync(path.resolve(__dirname, "../..", file), "utf8");
 
 describe("phone layout notes", () => {
-  it("lays four collection tabs out two by two in a row too narrow for one line", () => {
+  it("lays five collection tabs out in two rows of at most three on narrow phones", () => {
     const tabs = read("components/domains/domain-switch.tsx");
     expect(tabs).toContain('aria-label="Collections" className="@container');
-    expect(tabs).toContain('kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-2"');
+    expect(tabs).toContain('kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-3"');
     // One row elsewhere, each tab at least as wide as its label
     expect(tabs).toContain("max-sm:flex-nowrap max-sm:overflow-x-auto");
     expect(tabs).toContain('className="max-sm:flex-1"');

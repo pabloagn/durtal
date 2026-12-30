@@ -30,7 +30,7 @@ import {
 import { ShowShelf, NextCard } from "./cards";
 
 const views = [
-  ["next", "Up Next"],
+  ["next", "Up next"],
   ["library", "Library"],
   ["watchlist", "Watchlist"],
   ["calendar", "Calendar"],
@@ -286,8 +286,8 @@ function Library({ watchlist }: { watchlist: boolean }) {
     );
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap gap-2">
-        <div className="min-w-[min(100%,14rem)] flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full min-w-0 sm:min-w-56 sm:flex-1">
           <SearchField
             value={query}
             onChange={setQuery}

@@ -1,3 +1,4 @@
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -58,7 +59,7 @@ export async function rankSimilarWorks(workId: string, limit = 12): Promise<Simi
       union all select 'art_movements', art_movement_id, work_id from work_art_movements where art_movement_id in (select item_id from target_items where family='art_movements')
     ), members as (
       select distinct m.family, m.item_id, m.work_id, v.base_weight
-      from raw_members m join works w on w.id=m.work_id
+      from raw_members m join works w on w.id=m.work_id and ${visibleWork(sql`m.work_id`)}
       join vocab v on v.family=m.family and v.id=m.item_id
       join taxonomy_families f on f.is_system and f.system_table=m.family
       join taxonomy_applicability a on a.family_id=f.id and a.kind=w.kind and a.level='work'
@@ -76,7 +77,7 @@ export async function rankSimilarWorks(workId: string, limit = 12): Promise<Simi
       select work_id,sum(score) as content_score,count(*) as families
       from family_scores group by work_id having sum(items)>=2
     ), years as (
-      select w.id, case when w.kind='book' then w.original_year
+      select w.id, case when w.kind in ('book','show') then w.original_year
         when d.precision in ('year','month','day') and not d.approximate and d.end_year is null then d.start_year end as year
       from works w
       left join film_details f on f.work_id=w.id and w.kind='film'

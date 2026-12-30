@@ -28,10 +28,10 @@ export function DomainSwitch({
     <nav aria-label="Collections" className="@container mt-6 max-sm:mt-4">
       {/* On a phone one row of tabs without icons, equal where the row has
           room and each as wide as its label where it has not; a row too
-          narrow for all five labels wraps into a two-column grid, so
+          narrow for all five labels wraps into two rows of three, so
           none is cut (SLN-879), and anything narrower still scrolls inside
           itself, never the page (SLN-639) */}
-      <ul className={`flex flex-wrap gap-1 pointer-coarse:gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto ${kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-2" : ""}`}>
+      <ul className={`flex flex-wrap gap-1 pointer-coarse:gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto ${kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-3" : ""}`}>
         {kinds.map((kind) => {
           const Icon = DOMAIN_ICONS[kind];
           const active = kind === current;

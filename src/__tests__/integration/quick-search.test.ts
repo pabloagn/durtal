@@ -29,6 +29,8 @@ vi.mock("@/lib/db", () => ({
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 import { searchWorksForCollection } from "@/lib/actions/collections";
 import { quickSearch } from "@/lib/actions/quick-search";
+import { searchWorksForRelation } from "@/lib/actions/work-relations";
+import { loadRelatedTiles } from "@/lib/catalogue/related-tiles";
 import { workSearchCondition } from "@/lib/library/search-condition";
 import { authorSearchCondition } from "@/lib/actions/utils/author-search";
 
@@ -84,7 +86,13 @@ describe.skipIf(!url)("command palette search pictures", () => {
     expect((await searchWorksForCollection("Jules Porter", "show"))[0]).toMatchObject({
       workId: tv.id, creators: "Alex Reynolds", imageS3Key: "tmdb:/saved.jpg",
     });
+    const related = () => searchWorksForRelation({ query: "A new series", kinds: ["show"], excludeId: actor.id });
+    expect((await related()).map((r) => r.id)).toEqual([tv.id]);
     await c`update show_details set archived=true where work_id=${tv.id}`;
+    // An independent book person stays available, without an archived TV role.
+    expect((await quickSearch("Jules Porter")).people.find((p) => p.id === actor.id)?.roles).toBe("");
+    expect(await related()).toEqual([]);
+    expect((await loadRelatedTiles([tv.id])).size).toBe(0);
     expect((await quickSearch("Jules Porter")).works).toEqual([]);
     expect(await searchWorksForCollection("Jules Porter", "show")).toEqual([]);
   });

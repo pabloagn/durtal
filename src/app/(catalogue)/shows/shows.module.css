@@ -1,0 +1,12 @@
+/* Let the shared shell continue to lay out the route's children. */
+.shows {
+  display: contents;
+}
+
+/* WebKit reports support for backdrop blur but can composite an unblurred
+   page through a modal dialog. Use Durtal’s opaque fallback on that panel. */
+@supports (font: -apple-system-body) {
+  .shows dialog::before {
+    --color-glass-tint: var(--color-bg-secondary);
+  }
+}

@@ -20,6 +20,7 @@ interface Tracked {
   episodes: Episode[];
 }
 export interface AlertUpdates {
+  partial?: boolean;
   series: Broadcast[];
   people: {
     id: number;
@@ -37,6 +38,7 @@ export interface AlertHistory {
   series: Record<number, Observation>;
   actors: Record<number, number[]>;
   checked?: string;
+  attempt?: { stamp: string; count: number; retryAt: number };
   refreshed?: Record<number, string>;
 }
 interface Notice {
@@ -68,7 +70,7 @@ export function scheduleBatch<T extends { ended: boolean }>(
 
 export function alertCheck(shows: Tracked[], settings: ShowSettings) {
   const params = new URLSearchParams();
-  // Up Next needs the schedule even when inbox categories are muted.
+  // Up next needs the schedule even when inbox categories are muted.
   if (shows.some((s) => included(s, settings))) {
     params.set("series", "1");
     if (settings.watchlist) params.set("watchlist", "1");
@@ -81,7 +83,8 @@ function included(s: Tracked, settings: ShowSettings) {
   return (
     !s.archived &&
     (s.log.shelf === "watching" ||
-      (settings.watchlist && s.log.shelf === "planned"))
+      (s.log.shelf === "planned" &&
+        (settings.watchlist || s.log.events.length > 0)))
   );
 }
 
@@ -156,6 +159,7 @@ export function showAlerts(
     series: {},
     actors: settings.actors ? { ...prior.actors } : {},
     checked: prior.checked,
+    attempt: prior.attempt,
     refreshed: Object.fromEntries(
       Object.entries(prior.refreshed ?? {}).filter(([, day]) => day === today),
     ),

@@ -115,10 +115,10 @@ const details = series.extend({
 });
 const episode = z.looseObject({
   id,
-  name: z.string(),
+  name: z.string().trim().nullish(),
   episode_number: ordinal,
   season_number: ordinal,
-  air_date: date,
+  air_date: date.default(null),
   show_id: id.optional(),
   runtime: ordinal.nullish(),
   still_path: text,

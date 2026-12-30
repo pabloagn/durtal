@@ -36,6 +36,15 @@ export const watchLogSchema = z
   );
 
 export type WatchLog = z.infer<typeof watchLogSchema>;
+export function currentEvents(p: {
+  log: WatchLog;
+  rewatching: boolean;
+  cycleEventIds?: string[];
+}) {
+  if (!p.rewatching) return p.log.events;
+  const cycle = new Set(p.cycleEventIds);
+  return p.log.events.filter((e) => cycle.has(e.id));
+}
 export interface Episode {
   id: string;
   season: number;

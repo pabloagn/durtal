@@ -38,7 +38,7 @@ export async function GET(request: Request) {
                 eq(showDetails.archived, false),
                 enabled("watchlist")
                   ? sql`${showDetails.personal} #>> '{log,shelf}' in ('watching','planned')`
-                  : sql`${showDetails.personal} #>> '{log,shelf}' = 'watching'`,
+                  : sql`(${showDetails.personal} #>> '{log,shelf}' = 'watching' or (${showDetails.personal} #>> '{log,shelf}' = 'planned' and jsonb_array_length(${showDetails.personal} #> '{log,events}') > 0))`,
               ),
             )
             .orderBy(showDetails.tmdbId)
@@ -57,10 +57,15 @@ export async function GET(request: Request) {
             .orderBy(showPeople.tmdbId)
         : [],
     ]);
+    const seriesBatch = scheduleBatch(shows, today);
+    const actorBatch = dailyBatch(actors, 4, today);
     const [series, people] = await Promise.all([
-      available(scheduleBatch(shows, today).map((s) => checkSchedule(s.id))),
-      available(dailyBatch(actors, 4, today).map(checkActor)),
+      available(seriesBatch.map((s) => checkSchedule(s.id))),
+      available(actorBatch.map(checkActor)),
     ]);
-    return { series, people };
+    const expected = seriesBatch.length + actorBatch.length;
+    const received = series.length + people.length;
+    if (expected && !received) throw new Error("TMDB checks failed");
+    return { series, people, partial: received < expected };
   });
 }

@@ -68,6 +68,7 @@
  * with --s3-dir and the list shows the raw file kept; without, "Raw file not
  * kept" (pass --no-s3).
  *
+ * "shows" uses preview-local.py --seed-shows and exercises an undoable viewing.
  * It writes and deletes records, so it runs against a disposable database
  * only (scripts/qa/preview-local.py): it refuses to start without
  * --disposable, on any host but this computer, and on port 3100 (the live
@@ -106,7 +107,7 @@ const COLLECTIONS = {
 };
 // Without a name, every journey that needs no seed runs
 const SEEDLESS = [...Object.keys(COLLECTIONS), "collect", "books", "kinds"];
-const JOURNEYS = [...SEEDLESS, "reading", "import", "ebooks"];
+const JOURNEYS = [...SEEDLESS, "reading", "import", "ebooks", "shows"];
 const chosen = only.length ? only : SEEDLESS;
 
 function findChrome() {
@@ -1568,7 +1569,42 @@ async function ebooksJourney() {
   ]);
 }
 
-const OTHERS = { collect: collectJourney, books: booksJourney, kinds: kindsJourney, reading: readingJourney, import: importJourney, ebooks: ebooksJourney };
+// Opt-in. The four sample series were added by --seed-shows. Exercise the
+// actual controls in a fresh profile without changing anybody's real log.
+async function showsJourney() {
+  const open = async (path) => {
+    await go(path);
+    await waitFor(`document.querySelector('nav[aria-label="Shows"]') && !document.querySelector('[aria-label="Loading shows"]')`, "Shows to load");
+  };
+  const target = "/shows/tmdb-81358";
+  const fixture = 'fetch("/api/shows/library").then(r=>r.json()).then(d=>d.shows.find(s=>s.id===81358))';
+  return run("shows", [
+    ["find Mr Inbetween", async () => {
+      await open("/shows?view=library");
+      const s = await evaluate(fixture);
+      if (s?.title !== "Mr Inbetween" || s.archived || s.log.events.length) throw new Error("Start a clean preview with --seed-shows");
+      await type("document.querySelector('main input[type=search]')", "Scott Ryan");
+      await waitFor(`document.querySelector('main a[href="${target}"]')`, "a title by its actor");
+      await click("Mr Inbetween", "document.querySelector('main')");
+      await waitFor(`location.pathname === "${target}" && document.querySelector('button[aria-label^="Mark Mr Inbetween S"]')`, "the next episode");
+    }],
+    ["watch and undo", async () => {
+      await click("Mark watched", "document.querySelector('main')");
+      await waitFor(`document.querySelector('[data-sonner-toast] button') && document.querySelector("main").innerText.includes("1 of ")`, "the first episode to be watched");
+      await click("Undo", "document.querySelector('[data-sonner-toast]')");
+      await waitFor('document.querySelector("main").innerText.includes("0 of ")', "Undo to restore the queue");
+      const s = await evaluate(fixture);
+      if (s.log.events.length) throw new Error("Undo did not persist");
+    }],
+    ["watchlist after reload", async () => {
+      await open("/shows?view=watchlist");
+      for (const id of [81358, 46511, 60574, 90812])
+        await waitFor(`document.querySelector('main a[href="/shows/tmdb-${id}"]')`, "a sample on the watchlist");
+    }],
+  ]);
+}
+
+const OTHERS = { shows: showsJourney, collect: collectJourney, books: booksJourney, kinds: kindsJourney, reading: readingJourney, import: importJourney, ebooks: ebooksJourney };
 let failed = 0;
 for (const name of chosen) {
   if (OTHERS[name]) {

@@ -217,6 +217,7 @@ export function ArtPicker({
 
 export function Organise({ show, onClose }: EditorProps) {
   const { collections, shows, act, busy } = useShows();
+  const [original] = useState(show);
   const [notes, setNotes] = useState(show.notes);
   const [tags, setTags] = useState(show.tags);
   const [newTag, setNewTag] = useState("");
@@ -238,20 +239,27 @@ export function Organise({ show, onClose }: EditorProps) {
         .filter(Boolean),
     ]),
   ];
+  const selectionsChanged = (a: string[], b: string[]) =>
+    a.length !== b.length || a.some((v) => !b.includes(v));
+  const tagsChanged = selectionsChanged(together(newTag), original.tags);
+  const listsChanged = selectionsChanged(ids, original.collectionIds);
   const dirty =
-    notes !== show.notes ||
-    !!newTag.trim() ||
-    !!newList.trim() ||
-    ids.join() !== show.collectionIds.join() ||
-    tags.join() !== show.tags.join();
+    notes !== original.notes || !!newList.trim() || listsChanged || tagsChanged;
   async function save() {
     try {
       await act({
         type: "edit",
         id: show.id,
-        notes: notes.trim(),
-        tags: together(newTag),
-        collectionIds: ids,
+        notes: notes !== original.notes ? notes.trim() : undefined,
+        ...(tagsChanged
+          ? { tags: together(newTag), originalTags: original.tags }
+          : {}),
+        ...(listsChanged
+          ? {
+              collectionIds: ids,
+              originalCollectionIds: original.collectionIds,
+            }
+          : {}),
         newCollection: newList.trim() || undefined,
       });
       onClose();
@@ -343,7 +351,7 @@ export function Organise({ show, onClose }: EditorProps) {
                   aria-label={"Remove tag " + t}
                   aria-pressed
                   data-on=""
-                  className="row-chip gap-1"
+                  className="row-chip h-auto min-h-7 max-w-full gap-1 py-1 pointer-coarse:h-auto pointer-coarse:min-h-11"
                   onClick={() => setTags(tags.filter((tag) => tag !== t))}
                 >
                   <span className="[overflow-wrap:anywhere]">{t}</span>
@@ -353,7 +361,7 @@ export function Organise({ show, onClose }: EditorProps) {
               {options.map((t) => (
                 <button
                   key={t}
-                  className="row-chip"
+                  className="row-chip h-auto min-h-7 max-w-full bg-bg-tertiary/60 py-1 [overflow-wrap:anywhere] pointer-coarse:h-auto pointer-coarse:min-h-11"
                   aria-label={"Add tag " + t}
                   onClick={() => {
                     setTags([...tags, t]);

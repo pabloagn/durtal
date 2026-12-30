@@ -1,4 +1,5 @@
 import { ShowsProvider } from "@/components/shows/provider";
+import styles from "./shows.module.css";
 import { ShowAttribution } from "@/components/shows/attribution";
 
 export const metadata = { title: "Shows" };
@@ -9,9 +10,11 @@ export default function ShowsLayout({
   children: React.ReactNode;
 }) {
   return (
-    <ShowsProvider>
-      {children}
-      <ShowAttribution />
-    </ShowsProvider>
+    <div className={styles.shows}>
+      <ShowsProvider>
+        {children}
+        <ShowAttribution />
+      </ShowsProvider>
+    </div>
   );
 }

@@ -8,23 +8,23 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { normalizeSearchText } from "@/lib/utils/search-text";
-import type { Hit } from "@/lib/shows/types";
+import type { ShowSearch } from "@/lib/shows/types";
 import { useShows } from "./provider";
 import { Portrait, LoadError, LoadingShows, useLookup } from "./common";
 import { ShowShelf } from "./cards";
 import { ShowPerson } from "./person";
 
-type Results = { shows: Hit[]; people: Hit[]; page: number; pages: number };
-
 export function SearchField({
   value,
   onChange,
   placeholder,
+  label = placeholder,
   focus = false,
 }: {
   value: string;
   onChange: (text: string) => void;
   placeholder: string;
+  label?: string;
   focus?: boolean;
 }) {
   return (
@@ -33,7 +33,7 @@ export function SearchField({
       type="search"
       value={value}
       maxLength={120}
-      aria-label={placeholder}
+      aria-label={label}
       placeholder={placeholder}
       containerClassName="min-w-0 flex-1"
       onChange={(e) => onChange(e.currentTarget.value)}
@@ -78,7 +78,7 @@ export function Discover({
   const [page, setPage] = useState(1);
   const [person, setPerson] = useState<number | null>(null);
   const query = text.trim();
-  const { data, error, retry } = useLookup<Results>(
+  const { data, error, retry } = useLookup<ShowSearch>(
     "/api/shows/search?page=" +
       page +
       (query ? "&q=" + encodeURIComponent(query) : ""),
@@ -110,7 +110,8 @@ export function Discover({
     <div className="space-y-8">
       <SearchField
         focus={focus}
-        placeholder="Search shows, actors, writers, directors…"
+        label="Search shows, actors, writers, directors…"
+        placeholder="Search shows and people…"
         value={text}
         onChange={(v) => {
           setText(v);
@@ -123,6 +124,18 @@ export function Discover({
         }}
       />
       {local.length > 0 && <ShowShelf title="Your shows" hits={local} />}
+      {data?.unavailable && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
+          <span role="status">
+            {data.unavailable === "people"
+              ? "People search is unavailable."
+              : "Show search is unavailable."}
+          </span>
+          <Button size="sm" variant="ghost" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      )}
       {data?.people.length ? (
         <HorizontalCarousel title="People">
           {data.people.map((p) => (
@@ -153,7 +166,7 @@ export function Discover({
               <SectionHeading title={query ? "Shows" : "Trending this week"} />
               <ShowShelf hits={matches} />
             </section>
-          ) : !local.length && !data.people.length ? (
+          ) : !local.length && !data.people.length && !data.unavailable ? (
             <EmptyState
               icon={Search}
               title="No matches"

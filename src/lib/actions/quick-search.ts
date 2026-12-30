@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { getTableName, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
@@ -185,7 +186,7 @@ async function searchPeople(q: string) {
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'perfume.perfumer')
             or exists (select 1 from perfume_variant_perfumers p where p.person_id = a.id) then 'perfume.perfumer' end,
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'painting.painter') then 'painting.painter' end
-        ], null) || array(select distinct role_id from work_credits wc where wc.person_id=a.id and wc.role_id like 'show.%') as roles,
+        ], null) || array(select distinct role_id from work_credits wc where wc.person_id=a.id and wc.role_id like 'show.%' and ${visibleWork(sql`wc.work_id`)}) as roles,
         (select ec.role from edition_contributors ec where ec.author_id = a.id
           group by ec.role order by count(*) desc, ec.role limit 1) as "editionRole"
       from authors a

@@ -157,7 +157,7 @@ export function Episodes({ show }: { show: Show }) {
           return (
             <li
               key={ep.id}
-              className="flex items-center gap-2 rounded-sm hover:bg-bg-secondary"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-sm hover:bg-bg-secondary"
             >
               <button
                 className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left"

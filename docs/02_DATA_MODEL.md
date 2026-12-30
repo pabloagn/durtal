@@ -9,12 +9,12 @@ Durtal's book catalogue uses a three-tier data model drawn from FRBR (Functional
 ## Work domains (foundation)
 
 Migration `0037_work_kinds` adds `works.kind` using `work_kind_enum`:
-`book`, `film`, `perfume`, `painting`. Existing rows and inserts that omit the
+`book`, `film`, `perfume`, `painting`, `show`. Existing rows and inserts that omit the
 column default to `book`. This identity is independent of `work_type_id` and all
 taxonomies: a book about painting remains a book.
 
 All four kinds are enabled. The `works_kind_enabled_check` constraint
-(`kind IN ('book', 'perfume', 'film', 'painting')`: perfumes since migration
+(`kind::text IN ('book', 'perfume', 'film', 'painting', 'show')`: perfumes since migration
 `0053_open_perfumes`, films since `0054_film_kind_enabled`, paintings since
 `0055_open_paintings`) admitted each kind only once its screens, models and
 legacy-query isolation passed the rollout gates. `src/lib/catalogue/domains.ts` records the same
@@ -3315,3 +3315,15 @@ more than one apart, or a recorded link between the two (a remake) keeps a pair
 out, and a pair with no maker on one side is a low-confidence finding.
 
 Work merges preserve the **Work → Edition → Instance** separation. Edition/copy/order duplicates require individual review; the generic merger never collapses distinct printings, ownership or provenance into a work.
+
+## Television shows
+
+Migration `0093_shows` introduces the immutable `show` work kind. A show shares its work's rating, Favourite, Anathema, notes, keywords and collection memberships. Shows have no editions, holdings or book acquisition states. `show_details` has one row per work, a unique TMDB series ID, an archive flag and a revision counter used to detect concurrent edits.
+
+The replaceable `data` snapshot contains series, seasons, episodes, crew, guest roles, artwork and regional metadata. `personal` holds the watch log, rewatch cycle, dated verdicts, reviews and artwork overrides. Episodes use their stable TMDB episode ID inside the show, independent of season order. A null viewing date means unknown. Archive and restore preserve both snapshots. Permanent removal deletes the show work and cascades its memberships and viewing history.
+
+`show_people` maps each TMDB person ID to a unique canonical `authors` row and a portrait path. `work_credits` links people to shows, while job details and episode membership remain in the show snapshot. On the first profile insert, `ensure_show_roles()` registers six shared work roles and the work-level keywords, themes and subjects scopes after the enum migration has committed.
+
+Migration `0094_show_provenance` permits a show to own a catalogue identifier and source observations under the same owner checks as other works.
+
+Migration `0095_show_original_title` extends the original-title constraint to shows. Search can match the original title alongside its translated display title. A schedule update preserves the work’s activity timestamp and refuses snapshots that lose any known episode or season.

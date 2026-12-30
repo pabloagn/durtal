@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -74,7 +75,7 @@ function collectionTallySql() {
               count(*) filter (where w.kind = 'painting')::int as paintings,
               count(*) filter (where w.kind = 'show')::int as shows
           from collection_works cw join works w on w.id = cw.work_id
-          where cw.collection_id = ${id} and not exists (
+          where cw.collection_id = ${id} and ${visibleWork(sql`cw.work_id`)} and not exists (
             select 1 from collection_editions ce2 join editions e2 on e2.id = ce2.edition_id
             where ce2.collection_id = ${id} and e2.work_id = cw.work_id)) wh)`;
 }
@@ -98,7 +99,7 @@ const COLLECTION_SORTS: readonly CollectionSort[] = ["name", "recent", "size"];
 
 /** Every member row, editions and whole works, for the Size sort */
 const memberCount = sql`((select count(*) from collection_editions ce where ce.collection_id = "collections"."id")
-  + (select count(*) from collection_works cw where cw.collection_id = "collections"."id"))`;
+  + (select count(*) from collection_works cw where cw.collection_id = "collections"."id" and ${visibleWork(sql`cw.work_id`)}))`;
 
 export async function getCollections(pagination?: {
   limit: number;
@@ -184,6 +185,7 @@ export async function getCollection(id: string) {
         },
       },
       collectionWorks: {
+        where: (cw) => visibleWork(cw.workId),
         orderBy: [
           asc(collectionWorks.sortOrder),
           asc(collectionWorks.addedAt),
@@ -447,7 +449,7 @@ async function collectionAddRecency(): Promise<Map<string, number>> {
       select collection_id, (extract(epoch from max(added_at)) * 1000)::float8 as last_added from (
         select collection_id, added_at from collection_editions
         union all
-        select collection_id, added_at from collection_works
+        select collection_id, added_at from collection_works cw where ${visibleWork(sql`cw.work_id`)}
       ) members group by collection_id`),
   );
   return new Map(rows.map((row) => [row.collection_id, Number(row.last_added)]));
@@ -509,7 +511,7 @@ export async function getCollectionSelection(
       ? db
           .select({ id: works.id, title: works.title, kind: works.kind })
           .from(works)
-          .where(inArray(works.id, wids))
+          .where(and(inArray(works.id, wids), visibleWork(works.id)))
       : [],
     none
       ? []
@@ -527,7 +529,7 @@ export async function getCollectionSelection(
       : db
           .select({ collectionId: collectionWorks.collectionId, workId: collectionWorks.workId })
           .from(collectionWorks)
-          .where(chosenWorks),
+          .where(and(chosenWorks, visibleWork(collectionWorks.workId))),
   ]);
   return {
     collections: byAddRecency(cols, lastAdded).map((c) => ({
@@ -664,7 +666,7 @@ export async function getCollectionCoverPreviews(collectionIds: string[]) {
       from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=any(${idArray(ids)})
       union all
       select cw.collection_id,cw.sort_order,cw.added_at,cw.work_id,${catalogueArtworkSql(sql`cw.work_id`)}
-      from collection_works cw where cw.collection_id=any(${idArray(ids)})
+      from collection_works cw where cw.collection_id=any(${idArray(ids)}) and ${visibleWork(sql`cw.work_id`)}
         and not exists(select 1 from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=cw.collection_id and e.work_id=cw.work_id)
     ) members where cover is not null
   ) previews where position<=4 order by collection_id,position`, { jit: false });
@@ -693,10 +695,10 @@ export async function getCollectionsForWork(workId: string) {
     db
       .select({ collectionId: collectionWorks.collectionId })
       .from(collectionWorks)
-      .where(eq(collectionWorks.workId, workId)),
+      .where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId))),
     db.query.collections.findMany({
       where: or(
-        inArray(collections.id, db.select({ id: collectionWorks.collectionId }).from(collectionWorks).where(eq(collectionWorks.workId, workId))),
+        inArray(collections.id, db.select({ id: collectionWorks.collectionId }).from(collectionWorks).where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId)))),
         inArray(
           collections.id,
           db

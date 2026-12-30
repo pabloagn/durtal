@@ -1,3 +1,4 @@
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { getTableName, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
@@ -110,7 +111,8 @@ const PERFUME_LINKS = sql`select work_id,item_id from perfume_notes
 
 /**
  * Every link of a storage's items to works of the kinds given, as rows of
- * item_id, owner_id (a work or an edition), level and the work's kind
+ * item_id, owner_id, level, kind and visibility. Deletion checks and
+ * link counts retain hidden memberships so restoring a show is lossless.
  */
 export function linkRows(storage: TaxonomyStorage, kinds: readonly WorkKind[]) {
   const kindIn = sql`w.kind in (${sql.join(
@@ -119,10 +121,12 @@ export function linkRows(storage: TaxonomyStorage, kinds: readonly WorkKind[]) {
   )})`;
   const own = storage.links.map(
     (link) =>
-      sql`select l.${sql.identifier(link.item)} as item_id,l.${sql.identifier(link.owner)} as owner_id,${link.level}::text as level,w.kind::text as kind from ${sql.identifier(link.table)} l ${link.level === "work" ? sql`join works w on w.id=l.work_id` : sql`join editions e on e.id=l.edition_id join works w on w.id=e.work_id`} where ${kindIn}`,
+      sql`select l.${sql.identifier(link.item)} as item_id,l.${sql.identifier(link.owner)} as owner_id,${link.level}::text as level,w.kind::text as kind,
+        ${link.level === "work" && kinds.includes("show") ? visibleWork(sql`w.id`) : sql`true`} as visible
+        from ${sql.identifier(link.table)} l ${link.level === "work" ? sql`join works w on w.id=l.work_id` : sql`join editions e on e.id=l.edition_id join works w on w.id=e.work_id`} where ${kindIn}`,
   );
   const perfume = storage.custom
-    ? [sql`select l.item_id,l.work_id as owner_id,'work'::text as level,w.kind::text as kind from (${PERFUME_LINKS}) l join works w on w.id=l.work_id where ${kindIn}`]
+    ? [sql`select l.item_id,l.work_id as owner_id,'work'::text as level,w.kind::text as kind,true as visible from (${PERFUME_LINKS}) l join works w on w.id=l.work_id where ${kindIn}`]
     : [];
   return sql.join([...own, ...perfume], sql` union `);
 }
@@ -135,7 +139,7 @@ export function linkedEntities(
 ) {
   return sql`select distinct l.owner_id as id, l.level
     from (${linkRows(storage, [kind])}) l join ${sql.identifier(storage.table)} i on i.id=l.item_id
-    where ${familyItemCondition(storage, familyId)} ${itemId ? sql`and i.id=${itemId}::uuid` : sql``}`;
+    where l.visible and ${familyItemCondition(storage, familyId)} ${itemId ? sql`and i.id=${itemId}::uuid` : sql``}`;
 }
 
 /**

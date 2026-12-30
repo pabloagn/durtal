@@ -36,12 +36,7 @@ export function code(e: ShowEpisode) {
 }
 export const displayDate = (date: string | null) =>
   date ? formatMarkDate(date) : "Date unknown";
-export const currentEvents = (show: Show) => {
-  const cycle = show.rewatching ? new Set(show.cycleEventIds) : null;
-  return cycle
-    ? show.log.events.filter((e) => cycle.has(e.id))
-    : show.log.events;
-};
+export { currentEvents } from "@/lib/shows/progress";
 export function titleFor(e: ShowEpisode, hide: boolean) {
   return hide ? (e.season === 0 ? "Special " : "Episode ") + e.number : e.title;
 }
@@ -246,7 +241,7 @@ export function AddShow({
       size={compact ? "sm" : "md"}
       variant={start ? "primary" : "secondary"}
       busy={pending}
-      disabled={busy && !pending}
+      aria-disabled={busy || undefined}
       aria-label={
         restore
           ? "Restore " + hit.title
@@ -286,7 +281,7 @@ export function WatchNext({ show }: { show: Show }) {
   return (
     <Button
       busy={pending}
-      disabled={busy && !pending}
+      aria-disabled={busy || undefined}
       onClick={watch}
       aria-label={"Mark " + show.title + " " + code(next) + " watched"}
     >

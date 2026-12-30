@@ -203,7 +203,7 @@ export async function personTelevision(personId: string) {
       coalesce((select jsonb_agg(c) from jsonb_array_elements(s.data->'credits') c
         where c->>'id'=${String(person.id)}), '[]') as credits,
       coalesce(s.personal#>'{log,events}','[]') as events
-    from show_details s where exists (select 1 from work_credits wc
+    from show_details s where not s.archived and exists (select 1 from work_credits wc
       where wc.work_id=s.work_id and wc.person_id=${personId}::uuid)`),
   );
   return {
