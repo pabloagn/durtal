@@ -583,6 +583,16 @@ dialog::backdrop {
   gap: 16px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr));
 }
+
+/* Full stat values keep their type size and padding as columns reflow. */
+@utility number-tile-grid {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(11rem, calc((100% - 3rem) / 4))), 1fr));
+  overflow-wrap: anywhere;
+  & > * { min-width: 0; }
+}
 /* A shelf that ends on a full row (PhonePairGrid): at each column count the
    grid makes, the cards that would sit alone on a last row are left out.
    data-rem-N says how many, for N columns (fullRowAttributes). The bands
