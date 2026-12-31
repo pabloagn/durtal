@@ -22,4 +22,4 @@ Name matches appear before titles found through credits. A title matching the qu
 
 ## Completion Notes
 
-Regression tests cover namesakes, aliases, accents, saved people without linked shows, URL encoding, the selected result and direct title searches. No catalogue edits or migrations are involved.
+Regression tests cover namesakes, aliases, accents, saved people without linked shows, URL encoding, the selected result and direct title searches. Profiles list roles below the name. The Shows search destination uses the same heading alignment as eBooks, including the icon-only settings button on narrow phones. No catalogue edits or migrations are involved.

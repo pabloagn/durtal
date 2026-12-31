@@ -455,10 +455,7 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
           <span className={LABEL_CLASS}>
             {person.name}
             {person.roles && (
-              <span className="text-fg-secondary max-sm:block">
-                <span className="max-sm:hidden">{"\u00a0· "}</span>
-                {person.roles}
-              </span>
+              <span className="block text-xs text-fg-secondary">{person.roles}</span>
             )}
           </span>
         </Command.Item>

@@ -16,6 +16,7 @@ import { DomainSwitch } from "@/components/domains/domain-switch";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
+import { CapAlignedControls } from "@/components/shared/cap-aligned";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { SortDirection } from "@/components/shared/entity-filters";
@@ -166,10 +167,10 @@ export function ShowsHome() {
           />
         }
         actions={
-          <>
+          <CapAlignedControls height={28} coarseHeight={44} className="type-page-title">
             {view !== "discover" && <DomainAddLink kind="show" />}
             <ShowPreferences />
-          </>
+          </CapAlignedControls>
         }
       />
       <ShowsNav view={view} query={query} />
