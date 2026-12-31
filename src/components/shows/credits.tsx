@@ -6,11 +6,10 @@ import { Eye, EyeOff, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ActiveFilters } from "@/components/shared/active-filters";
-import { FilterDropdown } from "@/components/shared/filter-dropdown";
 import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { searchTokens, normalizeSearchText } from "@/lib/utils/search-text";
 import type { ShowCredit } from "@/lib/shows/types";
-import { Portrait } from "./common";
+import { Portrait, ShowFiltersButton } from "./common";
 import { SearchField } from "./discover";
 import { ShowPerson } from "./person";
 import { PersonCard } from "./person-card";
@@ -128,14 +127,14 @@ function CreditIndex({
       open
       title="Cast and crew"
       onClose={onClose}
-      className="h-[min(44rem,90dvh)] max-w-2xl"
+      className="max-w-2xl"
     >
       <div
         ref={toolbar}
         className="sticky top-0 z-10 -mx-6 -mt-3 bg-bg-secondary px-6 py-3 max-[30rem]:-mx-4 max-[30rem]:px-4 [@media(max-height:30rem)]:relative [@media(max-height:30rem)]:-mx-4 [@media(max-height:30rem)]:px-4"
       >
         <div
-          data-show-controls=""
+          data-show-controls="credits"
           className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2"
         >
           <SearchField
@@ -144,20 +143,19 @@ function CreditIndex({
             value={query}
             onChange={setQuery}
           />
-          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[min(17rem,100vw-4rem)] [&_.glass_label]:[overflow-wrap:anywhere] [&_.glass>div:first-child]:max-h-[clamp(6rem,90dvh-13rem,18rem)] [&_.glass>div:first-child]:overscroll-contain">
-            <FilterDropdown
-              groups={[
-                {
-                  key: "job",
-                  label: "Roles",
-                  options: options.map((label) => ({ label, value: label })),
-                },
-              ]}
-              activeFilters={{ job: jobs }}
-              onFilterChange={(_, values) => setJobs(values)}
-              onClearAll={() => setJobs([])}
-            />
-          </div>
+          <ShowFiltersButton
+            triggerLabel="Roles"
+            groups={[
+              {
+                key: "job",
+                label: "Roles",
+                options: options.map((label) => ({ label, value: label })),
+              },
+            ]}
+            activeFilters={{ job: jobs }}
+            onFilterChange={(_, values) => setJobs(values)}
+            onClearAll={() => setJobs([])}
+          />
         </div>
         <p role="status" className="mt-3 text-xs text-fg-secondary">
           {people.length === 1 ? "1 person" : people.length + " people"}

@@ -89,6 +89,42 @@ describe("FilterDropdown", () => {
   const countLine = () =>
     [...host.querySelectorAll("p")].map((p) => p.textContent).find((t) => t?.includes("shown")) ?? null;
 
+  it("anchors a searchable Roles list inside its dialog without scrolling the trigger", () => {
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    dialog.append(host);
+    dialog.getBoundingClientRect = () => new DOMRect(50, 20, 320, 400);
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    try {
+      render({ floating: true, triggerLabel: "Roles", groups: [{ key: "job", label: "Roles", options: people }] });
+      const trigger = button("Roles")!;
+      let top = 340;
+      trigger.getBoundingClientRect = () => new DOMRect(240, top, 112, 44);
+      click(trigger);
+      const panel = host.querySelector<HTMLElement>("[data-filter-panel]")!;
+      panel.getBoundingClientRect = () => new DOMRect(
+        parseFloat(panel.style.left), parseFloat(panel.style.top) - 6, 272, 200,
+      );
+      window.dispatchEvent(new Event("resize"));
+      expect(panel.id).toBe(trigger.getAttribute("aria-controls"));
+      expect(panel.style.maxWidth).toBe("288px");
+      expect(panel.style.maxHeight).toBe("308px");
+      expect(panel.getBoundingClientRect().bottom).toBe(336);
+      expect(panel.querySelector("input[type=search]")).toBeTruthy();
+      expect(panel.querySelector("button[aria-expanded]")).toBeNull();
+      top = 84;
+      window.dispatchEvent(new Event("resize"));
+      expect(panel.getBoundingClientRect().top).toBe(132);
+      expect(panel.style.maxHeight).toBe("280px");
+      click(button("Done"));
+      expect(document.activeElement).toBe(trigger);
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      scroll.mockRestore();
+      dialog.remove();
+    }
+  });
+
   it("keeps Done in view when a group expands without fighting manual scrolling", () => {
     const observed = new Set<Element>();
     let resize!: () => void;

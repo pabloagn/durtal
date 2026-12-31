@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, Check, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,14 @@ export const displayDate = (date: string | null) =>
 export { currentEvents } from "@/lib/shows/progress";
 export function titleFor(e: ShowEpisode, hide: boolean) {
   return hide ? (e.season === 0 ? "Special " : "Episode ") + e.number : e.title;
+}
+
+export function ShowFiltersButton(props: ComponentProps<typeof FilterDropdown>) {
+  return (
+    <div className="min-w-0">
+      <FilterDropdown floating {...props} />
+    </div>
+  );
 }
 
 // Use the same checkbox panel and removable chips in all three views.
@@ -97,15 +105,13 @@ export function ShowFilterBar({
         }
       >
         {children}
-        <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[26rem] [&_.glass_label]:[overflow-wrap:anywhere] [&_.glass>div.max-h-96]:max-h-[min(24rem,55dvh)]">
-          <FilterDropdown
-            groups={groups}
-            sections={sections}
-            activeFilters={filters}
-            onFilterChange={change}
-            onClearAll={clear}
-          />
-        </div>
+        <ShowFiltersButton
+          groups={groups}
+          sections={sections}
+          activeFilters={filters}
+          onFilterChange={change}
+          onClearAll={clear}
+        />
         {display}
       </div>
       <ActiveFilters
@@ -426,6 +432,7 @@ export function ShowRegion({
   const names = new Intl.DisplayNames(["en"], { type: "region" });
   return (
     <Select
+      floating
       label={label}
       ariaLabel={label ? undefined : "Streaming region"}
       options={[...regions]

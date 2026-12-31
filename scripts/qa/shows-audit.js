@@ -79,6 +79,9 @@
   for (const field of all(controls)) {
     const group = field.closest("[data-show-controls]") ?? (tabs?.contains(field) ? tabs : null);
     if (!group || group.contains(field.closest(".glass, dialog, [role=dialog]"))) continue;
+    const owner = group.closest("dialog");
+    if (owner && (box(field).left < box(owner).left - 0.5 || box(field).right > box(owner).right + 0.5))
+      report("control outside dialog", [box(field).left, box(field).right, box(owner).left, box(owner).right]);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(box(field));
   }
@@ -94,10 +97,28 @@
       }
     }
   }
-  for (const panel of all("[data-show-controls] [data-filter-panel]")) {
+  // A top-layer panel can overflow its own dialog without changing scrollWidth.
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+  const right = left + Math.min(innerWidth, viewport?.width ?? innerWidth);
+  const bottom = top + Math.min(innerHeight, viewport?.height ?? innerHeight);
+  for (const panel of all("[data-show-controls] [data-filter-panel], .choice-panel")) {
     const bounds = box(panel);
-    if (bounds.top >= 0 && bounds.height <= innerHeight && bounds.bottom > innerHeight + 0.5)
-      report("filter below viewport", [bounds.bottom, innerHeight]);
+    if (bounds.bottom > bottom + 0.5) report("filter below viewport", [bounds.bottom, bottom]);
+    if (bounds.top < top - 0.5 || bounds.left < left - 0.5 || bounds.right > right + 0.5)
+      report("filter outside viewport", [bounds.left, bounds.top, bounds.right, right]);
+    const owner = panel.closest("dialog");
+    if (owner) {
+      const d = box(owner);
+      if (bounds.left < d.left - 0.5 || bounds.top < d.top - 0.5 ||
+          bounds.right > d.right + 0.5 || bounds.bottom > d.bottom + 0.5)
+        report("filter outside dialog", [bounds.left, bounds.top, bounds.right, bounds.bottom]);
+    }
+    for (const footer of all(":scope > div:last-child:not(:first-child)", panel)) {
+      const f = box(footer);
+      if (f.top < bounds.top - 0.5 || f.bottom > bounds.bottom + 0.5 || footer.scrollWidth > footer.clientWidth + 1)
+        report("filter footer clipped", [f.top, f.bottom, bounds.top, bounds.bottom]);
+    }
     const headers = all("button[aria-expanded]", panel).map(box);
     for (const h of headers) {
       const first = headers[0];
@@ -126,6 +147,7 @@
     if (d.left < -0.5 || d.right > innerWidth + 0.5 || d.top < -0.5 || d.bottom > innerHeight + 0.5)
       report("dialog bounds", [d.left, d.top, d.right, d.bottom]);
     for (const panel of all(":scope > div", dialog)) {
+      if (Math.abs(panel.scrollLeft) > 0.5) report("dialog scrolled sideways", [panel.scrollLeft]);
       if (panel.scrollWidth > panel.clientWidth + 1)
         report("dialog overflow", [panel.scrollWidth, panel.clientWidth]);
     }

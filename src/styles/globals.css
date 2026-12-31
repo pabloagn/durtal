@@ -1484,13 +1484,32 @@ dialog::backdrop {
 
 /* Dropdowns share intrinsic icon, label and shortcut tracks. Only the list
    scrolls, so the smoked-glass material stays behind every action. */
-.dropdown-panel {
+.dropdown-panel,
+.choice-panel {
   inset: auto;
   margin: 0;
   border: 0;
   padding: 0;
   background: transparent;
   color: inherit;
+}
+.choice-panel {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: var(--field-width);
+}
+.choice-panel > :first-child,
+.choice-panel [role="tablist"],
+.choice-panel [role="tabpanel"] {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.choice-panel[data-filter-panel] > :last-child {
+  flex: none;
+}
+.dropdown-panel {
   width: max-content;
   min-width: min(180px, var(--menu-width, calc(100vw - 16px)));
   max-width: min(32rem, var(--menu-width, calc(100vw - 16px)));

@@ -444,6 +444,7 @@ function Library({ watchlist }: { watchlist: boolean }) {
         </div>
         <div data-sort-menu="" className="min-w-0">
           <Select
+            floating
             ariaLabel="Sort shows"
             value={sort}
             options={[...showSorts]}

@@ -47,3 +47,26 @@ it("does not choose a disabled option or close its list", () => {
   expect(onChange).not.toHaveBeenCalled();
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
 });
+
+it("scrolls only the floating options when navigating beyond the visible rows", () => {
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  try {
+    act(() => root.render(createElement(Select, {
+      ariaLabel: "Sort shows", floating: true, value: "recent",
+      options: [{ value: "recent", label: "Recent" }, { value: "score", label: "TMDB score" }],
+    })));
+    const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    act(() => trigger.click());
+    const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(trigger.getAttribute("aria-controls")).toBe(list.id);
+    list.getBoundingClientRect = () => new DOMRect(10, 120, 180, 44);
+    const next = list.children[1];
+    next.getBoundingClientRect = () => new DOMRect(10, 164, 180, 44);
+    act(() => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    expect(trigger.getAttribute("aria-activedescendant")).toBe(next.id);
+    expect(list.scrollTop).toBe(44);
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    scroll.mockRestore();
+  }
+});

@@ -3,6 +3,18 @@ import type { ShowEpisode } from "@/lib/shows/types";
 
 export type Range = "all" | "season" | "through" | "pick";
 
+const ranges = [
+  { value: "season", label: "One season" },
+  { value: "through", label: "Up to and including…" },
+  { value: "all", label: "Entire show" },
+  { value: "pick", label: "Choose individually" },
+] satisfies { value: Range; label: string }[];
+
+// Specials can be logged only by explicitly picking them or their season.
+export function watchRanges(regular: ShowEpisode[]) {
+  return regular.length ? ranges : ranges.filter(({ value }) => value === "season" || value === "pick");
+}
+
 /** Bulk history includes only aired episodes. Specials require an explicit
  * season or episode selection. TMDB's response order can vary after refresh. */
 export function watchSelection(

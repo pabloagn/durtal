@@ -34,7 +34,7 @@ import { useShows } from "./provider";
 import { code, currentEvents, displayDate, titleFor } from "./common";
 import { ReviewEditor } from "./editors";
 import { Credits } from "./credits";
-import { watchSelection, type Range } from "./watch-selection";
+import { watchRanges, watchSelection, type Range } from "./watch-selection";
 import {
   seasonChoices,
   seasonLabel,
@@ -228,6 +228,7 @@ export function Episodes({ show }: { show: Show }) {
         )}
         {pages > 1 && (
           <Select
+            floating
             ariaLabel="Episode range"
             value={String(current)}
             options={Array.from({ length: pages }, (_, index) => {
@@ -623,15 +624,11 @@ function WatchDialog({
         {!single && (
           <>
             <Select
+              floating
               label="Episodes"
               value={range}
               onChange={(e) => setRange(e.target.value as Range)}
-              options={[
-                { value: "season", label: "One season" },
-                { value: "through", label: "Up to and including…" },
-                { value: "all", label: "Entire show" },
-                { value: "pick", label: "Choose individually" },
-              ]}
+              options={watchRanges(regular)}
             />
             {range === "season" && (
               <SeasonPicker
@@ -643,6 +640,7 @@ function WatchDialog({
             )}
             {range === "through" && (
               <Select
+                floating
                 label="Last episode watched"
                 value={through}
                 options={regular.map((e) => ({ value: e.id, label: code(e) }))}
@@ -677,9 +675,11 @@ function WatchDialog({
             >
               {selected.length
                 ? countLabel(selected.length, "episode") + " to log."
-                : range === "season"
-                  ? "No unwatched episodes have aired in this season. Choose another season."
-                  : "No episodes selected."}{" "}
+                : !regular.length && available.length
+                  ? "Only specials remain. Choose Specials or select individual episodes."
+                  : range === "season"
+                    ? "No unwatched episodes have aired in this season. Choose another season."
+                    : "No episodes selected."}{" "}
               Only aired episodes you haven’t marked this time are included.
               {(range === "through" || range === "all") &&
                 " Specials are separate."}

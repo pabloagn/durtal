@@ -47,3 +47,29 @@ it("checks the expanded panel independently of its toolbar and inner search", ()
   const broken = inspect(panel.replace("169,272,44", "169,260,32"), true);
   expect(broken.issues.map(([kind]) => kind)).toEqual(["filter below viewport", "filter group alignment"]);
 });
+
+it("detects a displaced cast search and a Roles menu that clips its Done button", () => {
+  const markup = `
+    <dialog open data-box="16,24,288,460">
+      <div data-show-controls="credits">
+        <input type="search" data-box="32,90,136,44">
+        <button data-list-focus="filters" data-box="176,90,112,44">Roles</button>
+        <div class="choice-panel" data-filter-panel data-box="32,138,256,288">
+          <div data-box="32,138,256,228"></div>
+          <div data-box="32,366,256,60"><button>Done</button></div>
+        </div>
+      </div>
+    </dialog>`;
+  expect(inspect(markup, true).issues).toEqual([]);
+  const broken = inspect(markup.replace("32,90", "-60,90").replace("32,138,256,288", "60,138,256,260"), true);
+  expect(broken.issues.map(([kind]) => kind)).toEqual([
+    "control outside dialog", "filter outside dialog", "filter footer clipped",
+  ]);
+});
+
+it("checks floating sort lists against both viewport edges", () => {
+  vi.stubGlobal("innerHeight", 360);
+  vi.stubGlobal("innerWidth", 640);
+  const broken = inspect('<div class="choice-panel" data-box="510,240,176,224"><div role="listbox"></div></div>');
+  expect(broken.issues.map(([kind]) => kind)).toEqual(["filter below viewport", "filter outside viewport"]);
+});
