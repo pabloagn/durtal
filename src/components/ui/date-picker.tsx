@@ -171,8 +171,10 @@ export function DatePicker({
                 selected:
                   "!bg-accent-primary/20 !text-fg-primary font-medium",
                 today: "font-bold text-accent-gold",
-                outside: "text-fg-muted/30",
-                disabled: "text-fg-muted/20 cursor-not-allowed hover:bg-transparent",
+                outside: inline ? "opacity-60" : "text-fg-muted/30",
+                disabled: inline
+                  ? "opacity-40 [&>button]:cursor-not-allowed [&>button]:hover:bg-transparent"
+                  : "text-fg-muted/20 cursor-not-allowed hover:bg-transparent",
                 hidden: "invisible",
               }}
               components={{

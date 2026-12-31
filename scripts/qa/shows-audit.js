@@ -13,9 +13,11 @@
   if (document.querySelector('[aria-label="Loading shows"]'))
     issues.push(["loading", "Shows did not finish loading"]);
 
-  // The independent episode selector catches removal of the inset class.
-  for (const row of all("#episodes ol > li, .show-inset-row")) {
-    const episode = row.matches("#episodes ol > li");
+  // Select the guide independently of the class. Its dialogs may contain
+  // other ordered lists, including notifications with an Undo action.
+  const episodeRow = "#episodes > ol > li";
+  for (const row of all(episodeRow + ", .show-inset-row")) {
+    const episode = row.matches(episodeRow);
     counts.rows++;
     if (episode) counts.episodes++;
     const outer = box(row);
@@ -40,7 +42,7 @@
 
   for (const group of all("[data-show-controls]")) {
     const fields = all('input[type=search], [role=combobox], [data-list-focus=filters]', group)
-      .filter((el) => !el.closest(".glass")).map(box);
+      .filter((el) => !group.contains(el.closest(".glass"))).map(box);
     counts.controls += fields.length;
     for (const [i, field] of fields.entries()) {
       if (field.height < (coarse ? 44 : 32) || !near(field.height, fields[0].height))

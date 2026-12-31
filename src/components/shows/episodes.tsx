@@ -158,7 +158,7 @@ export function Episodes({ show }: { show: Show }) {
               className="show-inset-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
             >
               <button
-                className="flex min-w-0 items-center gap-3 rounded-sm text-left"
+                className="flex min-w-0 items-center gap-3 rounded-sm text-left only:col-span-full"
                 aria-label={"View " + code(ep) + " · " + title}
                 onClick={() => setDetails(ep.id)}
               >
