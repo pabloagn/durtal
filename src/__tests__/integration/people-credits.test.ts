@@ -77,9 +77,10 @@ import {
   mergeAuthors,
   getPeopleFilterOptions,
   getPersonWorkCredits,
-  getPersonRoles,
+  getPersonCardCredits,
+  getPeopleDemographics,
+  hasPeople,
   getPersonWorkCounts,
-  getPersonWorkCountsByKind,
   getPersonEditFingerprint,
   updateAuthor,
 } from "@/lib/actions/authors";
@@ -172,7 +173,35 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
       await c`insert into countries(name,alpha_2,alpha_3,latitude,longitude) values ('Map test','ZZ','ZZZ',1,1) on conflict (alpha_2) do update set latitude=1 returning id`;
     await updatePerson(first.id, { nationalityId: country.id });
     expect(await getAuthorsForMap()).toHaveLength(0);
+    const nationality = { filters: { nationalities: ["zz"] } };
+    expect((await getAuthors(nationality)).map((p) => p.id)).toEqual([first.id]);
+    expect(await getAuthorCount(nationality)).toBe(1);
+    expect(await getAuthors({ filters: { nationalities: ["not-a-country"] } })).toEqual([]);
+    expect(await getAuthorCount({ filters: { nationalities: ["not-a-country"] } })).toBe(0);
     await expect(getPeople({ limit: 101 })).rejects.toThrow();
+  });
+  it("shares filter ranges and excludes saved gallery media from directory cards", async () => {
+    expect(await hasPeople()).toBe(false);
+    expect(await getPeopleDemographics()).toEqual({
+      genders: [], zodiacSigns: [],
+      birthYearRange: { min: null, max: null }, deathYearRange: { min: null, max: null },
+    });
+    const a = await person("A Person");
+    await person("B Person");
+    await c`update authors set gender='female', zodiac_sign='pisces', birth_year=1913, death_year=1990 where id=${a.id}`;
+    expect(await hasPeople()).toBe(true);
+    expect(await getPeopleDemographics()).toEqual({
+      genders: ["female"], zodiacSigns: ["pisces"],
+      birthYearRange: { min: 1889, max: 1913 }, deathYearRange: { min: 1990, max: 1990 },
+    });
+    await c`insert into media(author_id,type,s3_key,is_active) values
+      (${a.id},'poster','portrait.webp',true), (${a.id},'poster','alternate.webp',false),
+      (${a.id},'gallery','gallery.webp',true), (${a.id},'background','background.webp',true)`;
+    for (const sort of ["name", "works"] as const) {
+      const directory = await getAuthors({ sort, activePosterOnly: true });
+      expect(directory.find((p) => p.id === a.id)?.media.map((m) => m.s3Key)).toEqual(["portrait.webp"]);
+      expect((await getAuthors({ sort })).find((p) => p.id === a.id)?.media).toHaveLength(4);
+    }
   });
   it("People: filters by collection and role, counts each choice, and opens every person's page", async () => {
     const director = await person("Agnès Varda", ["film"]);
@@ -212,22 +241,21 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
       ["book", "Translator", "A book"],
     ]);
     // Every card's roles in one query, with their credit counts (SLN-420)
-    const roles = await getPersonRoles([director.id, perfumer.id, translator.id, (await person("No credits", ["film"])).id]);
+    const { roles, workCounts } = await getPersonCardCredits([director.id, perfumer.id, translator.id, (await person("No credits", ["film"])).id]);
     expect(roles[director.id]).toEqual([{ roleId: "film.director", kind: "film", label: "Director", count: 1 }]);
     expect(roles[perfumer.id]).toEqual([{ roleId: "perfume.perfumer", kind: "perfume", label: "Perfumer", count: 1 }]);
     expect(roles[translator.id]).toEqual([
       { roleId: "book.edition.translator", kind: "book", label: "Translator", count: 1 },
     ]);
     expect(Object.keys(roles)).toHaveLength(3);
-    expect(await getPersonRoles([])).toEqual({});
+    expect(await getPersonCardCredits([])).toEqual({ roles: {}, workCounts: {} });
     // The Works column counts every collection's works, each once
     const counts = await getPersonWorkCounts([director.id, perfumer.id, translator.id]);
     expect(counts).toEqual({ [director.id]: 1, [perfumer.id]: 1, [translator.id]: 1 });
     // The cards count the same works per collection (SLN-1025)
-    expect(await getPersonWorkCountsByKind([director.id, perfumer.id, translator.id])).toEqual({
+    expect(workCounts).toEqual({
       [director.id]: { film: 1 }, [perfumer.id]: { perfume: 1 }, [translator.id]: { book: 1 },
     });
-    expect(await getPersonWorkCountsByKind([])).toEqual({});
     // A person with no books and no credits is deleted through the shared path
     const lone = await person("Nobody yet", ["painting"]);
     await deleteAuthor(lone.id);
@@ -243,6 +271,9 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
       { personId: cocteau.id, roleId: "film.director" },
       { personId: cocteau.id, roleId: "film.screenwriter" },
     ]);
+    const cards = await getPersonCardCredits([cocteau.id]);
+    expect(cards.workCounts[cocteau.id]).toEqual({ book: 1, film: 1 });
+    expect(cards.roles[cocteau.id]).toHaveLength(3);
     const row = (await getAuthorsForTimeline()).find((a) => a.id === cocteau.id);
     // One book and one film: two works, the film once though he holds two roles on it
     expect(row?.worksCount).toBe(2);
@@ -662,6 +693,14 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     };
     const [first, second] = [await show(900), await show(901)];
     const actor = { id: 50, name: "Jordan Smith", photo: "/fine.jpg", job: "Actor" };
+    expect(await personTelevision(existing.id)).toBeNull();
+    await c`update show_details set data=data || jsonb_build_object(
+      'episodes', jsonb_build_array(jsonb_build_object('id','e1','runtime',42)),
+      'credits', jsonb_build_array(
+        jsonb_build_object('id',50,'job','Actor','character','Role','episodes',jsonb_build_array('e1')),
+        jsonb_build_object('id',51,'job','Actor','character','Namesake','episodes',jsonb_build_array('e1')))),
+      personal=jsonb_set(personal, '{log,events}', jsonb_build_array(
+        jsonb_build_object('episodeId','e1'),jsonb_build_object('episodeId','e1'))) where work_id=${first}`;
     const namesake = { ...actor, id: 51 };
     const set = (workId: string, cast: typeof actor[]) => atomic((d) => creditStatements(workId, cast, d));
     const credits = [actor, { ...actor, job: "Writer" }, { ...actor, job: "Guest Star" }, namesake];
@@ -680,6 +719,9 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     expect(await personTelevision(id)).toMatchObject({
       tmdbId: 50,
       originalPhoto: "https://image.tmdb.org/t/p/original/fine.jpg",
+    });
+    expect((await personTelevision(id))?.byShow.get(first)).toEqual({
+      episodes: 1, views: 2, minutes: 84, characters: ["Role"],
     });
     await set(second, [actor]);
     await set(first, credits);
@@ -700,14 +742,13 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     expect((await personTelevision(existing.id))?.byShow.size).toBe(0);
     expect(await getPersonWorkCredits(existing.id)).toEqual([]);
     expect(await getPersonCredits(existing.id)).toEqual([]);
-    expect(await getPersonRoles([existing.id])).toEqual({});
-    expect(await getPersonWorkCountsByKind([existing.id])).toEqual({});
+    expect(await getPersonCardCredits([existing.id])).toEqual({ roles: {}, workCounts: {} });
     expect(await getAuthors({ filters: { collections: ["show"] } })).toEqual([]);
     expect((await getPeople({ domain: "show" })).rows).toEqual([]);
     expect((await getPeopleFilterOptions()).collections.some((row) => row.kind === "show")).toBe(false);
     expect(await getPersonDeletionRefusal(existing.id)).toContain("2 shows");
     await c`update show_details set archived=false`;
-    expect((await getPersonWorkCountsByKind([existing.id]))[existing.id]).toEqual({ show: 2 });
+    expect((await getPersonCardCredits([existing.id])).workCounts[existing.id]).toEqual({ show: 2 });
     expect((await getPersonWorkCredits(existing.id)).map((r) => r.workId).sort()).toEqual([first, second].sort());
     await c`update authors set slug=null where id=${existing.id}`;
     expect(await getPersonHref(actor.id)).toBe(`/people/${existing.id}`);

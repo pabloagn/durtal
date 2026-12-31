@@ -124,6 +124,7 @@ function ShowsNav({ view, query }: { view: string; query: string }) {
       >
         {views.map(([key, label]) => (
           <Link
+            prefetch={false}
             key={key}
             href={
               key === view && params.size
@@ -209,7 +210,7 @@ function FindShows({
       title={title}
       description={description}
       action={
-        <Link href="/shows/new" className={buttonClass("primary")}>
+        <Link prefetch={false} href="/shows/new" className={buttonClass("primary")}>
           <Search strokeWidth={1.5} />
           Find a show
         </Link>
@@ -246,6 +247,7 @@ function UpNext() {
         {shows.length > 0 && (
           <div className="text-center">
             <Link
+              prefetch={false}
               href={href("library") + "&filter=archived"}
               className="text-command"
             >
@@ -285,7 +287,7 @@ function UpNext() {
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="type-section-title">Nothing waiting to watch</h2>
-          <Link href={href("discover")} className={buttonClass()}>
+          <Link prefetch={false} href={href("discover")} className={buttonClass()}>
             Discover shows
           </Link>
         </div>
@@ -295,7 +297,7 @@ function UpNext() {
           <SectionHeading
             title="Coming soon"
             action={
-              <Link className="text-command text-xs" href={href("calendar")}>
+              <Link prefetch={false} className="text-command text-xs" href={href("calendar")}>
                 Calendar
               </Link>
             }
@@ -475,6 +477,7 @@ function Library({ watchlist }: { watchlist: boolean }) {
                 <div className="flex flex-wrap justify-center gap-2">
                   {query.trim() && (
                     <Link
+                      prefetch={false}
                       href={href("discover", query)}
                       className={buttonClass()}
                     >

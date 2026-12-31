@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { batchedRows } from "@/lib/db/read-batch";
 import { atomic } from "@/lib/db/atomic";
 import { resultRows } from "@/lib/harmonization/store";
 import { invalidate, CACHE_TAGS } from "@/lib/cache";
@@ -76,19 +77,19 @@ export async function getSuggestionContext({ homeId: stored = null, now = new Da
   // trip instead of two (SLN-837)
   const guess = isUuid(stored) ? stored : null;
   const [places, guessRows, today, settingsRows, pace, queue] = await Promise.all([
-    db
-      .execute(sql`select id::text as id, name, type, is_active as "isActive" from locations order by name`)
-      .then((result) => resultRows<{ id: string; name: string; type: string; isActive: boolean }>(result)),
+    batchedRows<{ id: string; name: string; type: string; isActive: boolean }>(
+      sql`select id::text as id, name, type, is_active as "isActive" from locations order by name`,
+    ),
     loadBooks(withoutJit, guess),
     readingToday(),
-    db.execute(sql`select reading_suggest_hide_anathema as "hideAnathema", reading_prediction_gate as gate from app_settings limit 1`),
+    batchedRows<{ hideAnathema: boolean; gate: unknown }>(sql`select reading_suggest_hide_anathema as "hideAnathema", reading_prediction_gate as gate from app_settings limit 1`),
     getPaceContext([]),
-    db.execute(sql`select count(*)::int as n from reading_queue`),
+    batchedRows<{ n: number }>(sql`select count(*)::int as n from reading_queue`),
   ]);
   const homes = homeOptions(places).map((h) => ({ id: h.id, name: h.name }));
   const homeId = homes.some((h) => h.id === stored) ? stored : null;
   const rows = homeId === guess ? guessRows : await loadBooks(withoutJit, homeId);
-  const [settings] = resultRows<{ hideAnathema: boolean; gate: unknown }>(settingsRows);
+  const [settings] = settingsRows;
   const parsedGate = predictionGateSchema.safeParse(settings?.gate);
   const books = toBooks(rows, homes);
   const ctx = buildContext({
@@ -96,7 +97,7 @@ export async function getSuggestionContext({ homeId: stored = null, now = new Da
     homeId,
     homes,
     books,
-    queueLength: resultRows<{ n: number }>(queue)[0]?.n ?? 0,
+    queueLength: queue[0]?.n ?? 0,
     priors: pace.priors,
     hideAnathema: settings?.hideAnathema ?? false,
     gate: parsedGate.success ? parsedGate.data : null,

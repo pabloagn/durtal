@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { SkeletonBlock } from "@/components/shared/skeleton";
 import Link from "next/link";
 import { ArrowRight, BookMarked } from "lucide-react";
 import { buttonClass } from "@/components/ui/button";
@@ -48,29 +50,26 @@ export default async function ReadingPage() {
   // The passage of the day (SLN-453): the server's reading day, so every device shows the same one
   // Goals and the rhythm (SLN-455): computed per request, never cached
   // On this day (SLN-456): the server's day and one on each side; the line shows the browser's
-  const [open, finished, next, passage, goals, rhythm, past, years, suggestionContext] = await Promise.all([
+  // Suggestions consider every owned book. Start ranking alongside current
+  // reads and let the user log progress before recommendations finish.
+  const queue = getQueueHead(5);
+  const suggestions = readingSuggestions(queue);
+  void suggestions.catch(() => {});
+  const [open, finished, next, passage, goals, rhythm, past, years] = await Promise.all([
     getReadingHubOpen(day.today),
     getRecentlyFinished(6),
-    getQueueHead(5),
+    queue,
     getPassageOfTheDay({ day: day.today }),
     getGoalProgress(Number(day.today.slice(0, 4))),
     getRhythm(),
     onThisDay([addDays(day.today, -1), day.today, addDays(day.today, 1)]),
     finishedYears(),
-    // Suggestions (SLN-457): the top three Owned, computed per request
-    storedHomeId().then((homeId) => getSuggestionContext({ homeId })),
   ]);
-  // Only the three shown are varied, not every book (SLN-885); none of them repeats Up next, shown just above (SLN-1096)
-  const inNext = new Set(next.map((item) => item.workId));
-  const suggestions = suggestTop(suggestionContext, DEFAULT_SUGGESTION_PARAMS, 3 + inNext.size)
-    .top.map((s) => suggestionRow(s, suggestionContext))
-    .filter((row) => !inNext.has(row.workId))
-    .slice(0, 3);
   // In January, a link to the year just ended: this year and last, as the browser's year may differ by a day
   const year = Number(day.today.slice(0, 4));
   const reviewYears = years.map((y) => y.year).filter((y) => y === year || y === year - 1);
   const { reading, paused, estimates } = open;
-  const empty = open.counts.reading + open.counts.paused === 0 && finished.length === 0 && next.length === 0 && !passage && goals.length === 0 && !rhythm.target && suggestions.length === 0;
+  const empty = open.counts.reading + open.counts.paused === 0 && finished.length === 0 && next.length === 0 && !passage && goals.length === 0 && !rhythm.target && (await suggestions).length === 0;
 
   return (
     <>
@@ -155,40 +154,9 @@ export default async function ReadingPage() {
               </div>
             </section>
           )}
-          {suggestions.length > 0 && (
-            <section data-hub-suggestions="">
-              <SectionHeading
-                title="Suggestions"
-                action={
-                  <Link href="/reading/suggestions" className="flex items-center gap-1 whitespace-nowrap text-xs text-fg-secondary transition-colors hover:text-fg-primary touch-hit">
-                    See all
-                    <ArrowRight className="h-3 w-3" strokeWidth={1.5} />
-                  </Link>
-                }
-              />
-              <div className="@container">
-              <ol className="catalogue-grid" data-focus-list="suggestions">
-                {suggestions.map((row) => (
-                  <li key={row.workId} className="flex min-w-0 gap-3" data-hub-suggestion={row.workId} data-focus-row="">
-                    <Link href={row.href} tabIndex={-1} aria-label={row.title} className="shrink-0">
-                      <Cover s3Key={row.cover} title={row.title} className="h-20 w-14" />
-                    </Link>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <h3>
-                        <Link href={row.href} className="block text-sm text-fg-primary transition-colors [overflow-wrap:anywhere] hover:text-accent-primary touch-hit">
-                          {row.title}
-                        </Link>
-                      </h3>
-                      {row.author && <p className="text-xs text-fg-secondary [overflow-wrap:anywhere]">{row.author}</p>}
-                      {row.reasons[0] && <p className="lines-2 text-xs text-fg-primary">{row.reasons[0]}</p>}
-                      <SuggestionActions key={`${row.workId}:${row.queued}`} row={row} compact />
-                    </div>
-                  </li>
-                ))}
-              </ol>
-              </div>
-            </section>
-          )}
+          <Suspense fallback={<div role="status" aria-label="Loading suggestions"><SkeletonBlock className="h-20" /></div>}>
+            <ReadingSuggestions rows={suggestions} />
+          </Suspense>
           {passage && <PassageOfTheDay day={day.today} initial={passage.note} initialEdition={passage.edition} candidates={passage.candidates} />}
           {paused.length > 0 && (
             <section>
@@ -211,5 +179,57 @@ export default async function ReadingPage() {
         </div>
       )}
     </>
+  );
+}
+
+async function readingSuggestions(queue: ReturnType<typeof getQueueHead>) {
+  const [next, suggestionContext] = await Promise.all([
+    queue,
+    storedHomeId().then((homeId) => getSuggestionContext({ homeId })),
+  ]);
+  // Only the three shown are varied, not every book (SLN-885); none of them repeats Up next, shown just above (SLN-1096)
+  const inNext = new Set(next.map((item) => item.workId));
+  return suggestTop(suggestionContext, DEFAULT_SUGGESTION_PARAMS, 3 + inNext.size)
+    .top.map((s) => suggestionRow(s, suggestionContext))
+    .filter((row) => !inNext.has(row.workId))
+    .slice(0, 3);
+}
+
+async function ReadingSuggestions({ rows }: { rows: ReturnType<typeof readingSuggestions> }) {
+  const suggestions = await rows;
+  if (!suggestions.length) return null;
+  return (
+    <section data-hub-suggestions="">
+      <SectionHeading
+        title="Suggestions"
+        action={
+          <Link href="/reading/suggestions" className="flex items-center gap-1 whitespace-nowrap text-xs text-fg-secondary transition-colors hover:text-fg-primary touch-hit">
+            See all
+            <ArrowRight className="h-3 w-3" strokeWidth={1.5} />
+          </Link>
+        }
+      />
+      <div className="@container">
+        <ol className="catalogue-grid" data-focus-list="suggestions">
+          {suggestions.map((row) => (
+            <li key={row.workId} className="flex min-w-0 gap-3" data-hub-suggestion={row.workId} data-focus-row="">
+              <Link href={row.href} tabIndex={-1} aria-label={row.title} className="shrink-0">
+                <Cover s3Key={row.cover} title={row.title} className="h-20 w-14" />
+              </Link>
+              <div className="min-w-0 flex-1 space-y-1">
+                <h3>
+                  <Link href={row.href} className="block text-sm text-fg-primary transition-colors [overflow-wrap:anywhere] hover:text-accent-primary touch-hit">
+                    {row.title}
+                  </Link>
+                </h3>
+                {row.author && <p className="text-xs text-fg-secondary [overflow-wrap:anywhere]">{row.author}</p>}
+                {row.reasons[0] && <p className="lines-2 text-xs text-fg-primary">{row.reasons[0]}</p>}
+                <SuggestionActions key={`${row.workId}:${row.queued}`} row={row} compact />
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
   );
 }

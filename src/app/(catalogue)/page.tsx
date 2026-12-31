@@ -131,16 +131,44 @@ async function collectionShelf() {
 
 async function DashboardContent({ scope }: Scope) {
   const books = scope === "book" ? bookStatisticsReads() : null;
-  const [empty, rows, numbers, cards, people, reading, collections] = await Promise.all([
+  // Begin every shelf now, but keep the first navigable rows independent
+  // of reading estimates, portraits and the secondary card queries.
+  const shelves = loadShelves(scope);
+  // Observe rejection immediately, even if the index read fails first.
+  void shelves.catch(() => {});
+  const [empty, rows] = await Promise.all([
     catalogueIsEmpty(),
     dashboardIndex(),
+  ]);
+  if (empty) {
+    await shelves;
+    return <EmptyCatalogue />;
+  }
+  return (
+    <>
+      <LibraryIndex rows={rows} scope={scope} />
+      <Suspense fallback={<div role="status" aria-label="Loading shelves" className="pt-8"><SkeletonBlock className="h-24" /></div>}>
+        <DashboardShelves scope={scope} shelves={shelves} books={books} />
+      </Suspense>
+    </>
+  );
+}
+
+function loadShelves(scope?: WorkKind) {
+  return Promise.all([
     dashboardNumbers(scope),
     dashboardCards(scope),
     recentPeople(scope, 6),
     !scope || scope === "book" ? readingSection(scope === "book") : null,
     !scope ? collectionShelf() : null,
-  ]);
-  if (empty) return <EmptyCatalogue />;
+  ] as const);
+}
+
+async function DashboardShelves({ scope, shelves, books }: Scope & {
+  shelves: ReturnType<typeof loadShelves>;
+  books: ReturnType<typeof bookStatisticsReads> | null;
+}) {
+  const [numbers, cards, people, reading, collections] = await shelves;
   const home = scope && WORK_DOMAINS[scope].basePath;
   const hasReading = reading && (reading.tiles.length || reading.goal || reading.finished.length);
   const hasWatching = cards.watching.length > 0;
@@ -184,15 +212,11 @@ async function DashboardContent({ scope }: Scope) {
     { id: "wanted", title: "Wanted books", href: "/library?status=wanted,shortlisted", content: cards.wanted },
     { id: "shelves", title: "Books on your shelves", href: "/statistics", content: books && <BookStatistics reads={books} /> },
   ].filter((section) => section.content);
+  if (!numbers.total) return <EmptyCatalogue scope={scope} />;
   return (
     <>
-      <LibraryIndex rows={rows} scope={scope} />
-      {numbers.total === 0 ? <EmptyCatalogue scope={scope} /> : (
-        <>
-          {sections.map((section) => <DashboardSection key={section.id} {...section} />)}
-          <SectionRail label="Dashboard sections" sections={sections.map(({ id, title }) => ({ id, label: title }))} />
-        </>
-      )}
+      {sections.map((section) => <DashboardSection key={section.id} {...section} />)}
+      <SectionRail label="Dashboard sections" sections={sections.map(({ id, title }) => ({ id, label: title }))} />
     </>
   );
 }

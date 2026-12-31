@@ -43,8 +43,7 @@ export async function getAuthorsForMap(opts?: {
 }): Promise<AuthorMapPoint[]> {
   const { search, filters } = opts ?? {};
 
-  const filterConditions = await buildAuthorFilterConditions(filters);
-  if (filterConditions === null) return [];
+  const filterConditions = buildAuthorFilterConditions(filters);
 
   const conditions: SQL[] = [bookPersonCondition, ...filterConditions];
 

@@ -45,8 +45,7 @@ export async function getAuthorsForTimeline(opts?: {
 }): Promise<AuthorTimelineItem[]> {
   const { search, filters } = opts ?? {};
 
-  const filterConditions = await buildAuthorFilterConditions(filters);
-  if (filterConditions === null) return [];
+  const filterConditions = buildAuthorFilterConditions(filters);
 
   const conditions: SQL[] = [bookPersonCondition, isNotNull(authors.birthYear), ...filterConditions];
 

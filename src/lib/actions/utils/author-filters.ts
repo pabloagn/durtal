@@ -27,11 +27,8 @@ export async function resolveLegacyNationalityParam(raw: string): Promise<string
  * and getAuthorsForTimeline.
  *
  * `nationalities` holds ISO 3166-1 alpha-2 country codes.
- *
- * Returns `null` when the nationality filter resolves to zero matching countries,
- * signalling the caller to short-circuit with an empty result.
  */
-export async function buildAuthorFilterConditions(filters?: {
+export function buildAuthorFilterConditions(filters?: {
   nationalities?: string[];
   genders?: string[];
   zodiacSigns?: string[];
@@ -45,7 +42,7 @@ export async function buildAuthorFilterConditions(filters?: {
   /** Credit role ids, any of them */
   roles?: string[];
   favourites?: boolean;
-}): Promise<SQL[] | null> {
+}): SQL[] {
   const conditions: SQL[] = [];
 
   const kinds = (filters?.collections ?? []).filter((k): k is WorkKind =>
@@ -55,20 +52,12 @@ export async function buildAuthorFilterConditions(filters?: {
   const roles = (filters?.roles ?? []).filter((r) => ROLE_ID.test(r)).slice(0, 50);
   if (roles.length) conditions.push(personRolesCondition(roles));
 
-  // Nationality filtering: resolve country codes to IDs
+  // Keep country resolution in the query. The list and count can both run
+  // immediately, and unknown codes still yield no matches.
   if (filters?.nationalities?.length) {
     const codes = filters.nationalities.map((c) => c.toUpperCase());
-    const countryRows = await db
-      .select({ id: countries.id })
-      .from(countries)
-      .where(inArray(countries.alpha2, codes));
-    const countryIds = countryRows.map((c) => c.id);
-    if (countryIds.length > 0) {
-      conditions.push(inArray(authors.nationalityId, countryIds));
-    } else {
-      // No matching countries — caller should return empty result
-      return null;
-    }
+    const countryIds = db.select({ id: countries.id }).from(countries).where(inArray(countries.alpha2, codes));
+    conditions.push(inArray(authors.nationalityId, countryIds));
   }
 
   // Gender filtering

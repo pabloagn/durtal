@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { atomic } from "@/lib/db/atomic";
@@ -27,24 +27,15 @@ import {
 import type { Personal, Show, ShowData, ShowLibrary } from "./types";
 
 type Db = typeof db;
-function selectShows(d: Db, id?: number) {
-  return d
-    .select({
-      workId: works.id,
-      slug: works.slug,
-      title: works.title,
-      updatedAt: works.updatedAt,
-      favourite: works.isFavourite,
-      anathema: works.isPoison,
-      rating: works.rating,
-      notes: works.notes,
-      archived: showDetails.archived,
-      personal: showDetails.personal,
-      revision: showDetails.revision,
-      // Older imports already have these fields in the private TMDB snapshot.
-      // Extract the small allowlist once, without returning the raw response
-      // or fetching the series again. New, projected fields take precedence.
-      data: sql<ShowData>`(
+// A single owner and database per process. On subsequent list requests Postgres
+// can omit the large snapshots it has already sent. Check both row versions,
+// including changes made outside Shows. Lists and keywords are read every time.
+const rowVersion = sql<string>`concat_ws(':', ${showDetails.revision},
+  ${showDetails}.xmin::text, ${works}.xmin::text)`;
+// Older imports already have these fields in the private TMDB snapshot.
+// Extract the small allowlist once, without returning the raw response
+// or fetching the series again. New, projected fields take precedence.
+const showProjection = sql<ShowData>`(
         select jsonb_strip_nulls(jsonb_build_object(
           'votes', vote_count, 'popularity', popularity, 'firstAir', first_air_date,
           'originalLanguage', original_language, 'seriesType', type,
@@ -60,13 +51,38 @@ function selectShows(d: Db, id?: number) {
           vote_count jsonb, popularity jsonb, first_air_date text, original_language text, type text,
           tagline text, production_companies jsonb
         )
-      ) || (${showDetails.data} - 'extra')`,
+      ) || (${showDetails.data} - 'extra')`;
+
+function selectShows(d: Db, id?: number, known?: string) {
+  const unchanged = known
+    ? sql`(${known}::jsonb ->> ${works.id}::text) = ${rowVersion}`
+    : null;
+  const projection = unchanged
+    ? sql<ShowData>`case when ${unchanged} then null else ${showProjection} end`
+    : showProjection;
+  return d
+    .select({
+      workId: works.id,
+      slug: works.slug,
+      title: works.title,
+      updatedAt: works.updatedAt,
+      favourite: works.isFavourite,
+      anathema: works.isPoison,
+      rating: works.rating,
+      notes: works.notes,
+      archived: showDetails.archived,
+      personal: unchanged
+        ? sql<Personal>`case when ${unchanged} then null else ${showDetails.personal} end`
+        : showDetails.personal,
+      rowVersion,
+      revision: showDetails.revision,
+      data: projection,
       tags: sql<
         string[]
       >`coalesce((select json_agg(k.name order by k.name) from keywords k join work_keywords wk on k.id=wk.keyword_id where wk.work_id=${works.id}),'[]'::json)`,
       collectionIds: sql<
         string[]
-      >`coalesce((select json_agg(c.collection_id) from collection_works c where c.work_id=${works.id}),'[]'::json)`,
+      >`coalesce((select json_agg(c.collection_id order by c.collection_id) from collection_works c where c.work_id=${works.id}),'[]'::json)`,
     })
     .from(showDetails)
     .innerJoin(works, eq(showDetails.workId, works.id))
@@ -78,7 +94,7 @@ function selectShows(d: Db, id?: number) {
 type Row = Awaited<ReturnType<typeof selectShows>>[number];
 
 function present(row: Row, today: string, full: boolean): Show {
-  const { personal, data, ...fields } = row;
+  const { personal, data, rowVersion: _rowVersion, ...fields } = row;
   const { log, quickUndo: _quickUndo, ...fieldsOfViewer } = personal;
   const projected = measure(data, personal, today);
   const credits = full
@@ -129,6 +145,13 @@ function present(row: Row, today: string, full: boolean): Show {
     updatedAt: row.updatedAt.toISOString(),
   };
 }
+function selectLists(d: Db) {
+  return d
+    .select({ id: collections.id, name: collections.name })
+    .from(collections)
+    .orderBy(collections.name, collections.id);
+}
+
 export async function library(
   detail?: number,
   only?: number,
@@ -138,10 +161,7 @@ export async function library(
     (d) =>
       [
         selectShows(d, only),
-        d
-          .select({ id: collections.id, name: collections.name })
-          .from(collections)
-          .orderBy(collections.name),
+        selectLists(d),
       ] as const,
   );
   const presented = shows.map((row) => present(row, today, row.data.id === detail));
@@ -151,6 +171,45 @@ export async function library(
     shows: presented,
     collections: lists,
     today,
+  };
+}
+
+type Summary = { version: string; show: Show };
+let last: { today: string; rows: Map<string, Summary> } | undefined;
+
+/** Only cache summaries. A detail's linked portraits must always be current.
+ * Keep the reference captured for this request, even if another tab saves
+ * while the query is running. The DB decides which snapshots can be reused. */
+export async function librarySummary(today = todayLocal()) {
+  const prior = last?.today === today ? last.rows : undefined;
+  const known = prior?.size
+    ? JSON.stringify(Object.fromEntries(Array.from(prior, ([id, row]) => [id, row.version])))
+    : undefined;
+  const [rows, lists] = await readTogether((d) =>
+    [selectShows(d, undefined, known), selectLists(d)] as const,
+  );
+  const versions = createHash("sha256").update(JSON.stringify(["shows-v1", today, lists]));
+  const saved = new Map<string, Summary>();
+  const shows = rows.map((row) => {
+    const { workId, rowVersion, tags, collectionIds } = row;
+    versions.update(JSON.stringify([workId, rowVersion, tags, collectionIds]));
+    const hit = prior?.get(workId);
+    let show: Show;
+    if (row.data == null) {
+      if (!hit || hit.version !== rowVersion) throw Error("Missing show summary");
+      show = { ...hit.show, tags, collectionIds };
+    } else {
+      show = present(row, today, false);
+    }
+    saved.set(workId, { version: rowVersion, show });
+    return show;
+  });
+  // Keep just the current day's latest snapshot in memory. Larger libraries
+  // still work without retaining an arbitrarily large object graph.
+  last = saved.size <= 500 ? { today, rows: saved } : undefined;
+  return {
+    library: { today, collections: lists, shows },
+    etag: `W/"${versions.digest("base64url")}"`,
   };
 }
 

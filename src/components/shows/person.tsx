@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Image as ImageIcon, UserPlus, ArrowUpRight } from "lucide-react";
@@ -82,21 +82,24 @@ export function ShowPerson({
       setSaving(false);
     }
   }
-  const { shows, settings, loading } = useShows();
+  const { shows, settings, loading, partial } = useShows();
   const [film, setFilm] = useState(false);
   const [limit, setLimit] = useState(18);
   const [reveal, setReveal] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const related = shows.filter(
-    (s) => !s.archived && s.credits.some((c) => c.id === id),
-  );
-  const seen = related.filter((show) =>
-    show.credits.some(
-      (c) =>
-        c.id === id &&
-        c.episodes?.some((e) => show.log.events.some((w) => w.episodeId === e)),
-    ),
-  );
+  const { related, seen } = useMemo(() => {
+    const related = partial
+      ? []
+      : shows.filter((s) => !s.archived && s.credits.some((c) => c.id === id));
+    const seen = related.filter((show) => {
+      const watched = new Set(show.log.events.map((event) => event.episodeId));
+      return show.credits.some(
+        (credit) =>
+          credit.id === id && credit.episodes?.some((ep) => watched.has(ep)),
+      );
+    });
+    return { related, seen };
+  }, [shows, id, partial]);
   const credits =
     data?.credits.filter((c) => c.media === (film ? "movie" : "tv")) ?? [];
   const hide = settings.spoilers && !reveal;
@@ -354,7 +357,7 @@ export function ShowPerson({
                           {title}
                         </Link>
                       )}
-                    {!film && !loading && (
+                      {!film && !loading && !partial && (
                         <div className="flex flex-wrap items-center gap-2 empty:hidden">
                           {(!saved || saved.archived) && (
                             <AddShow compact hit={hit} restore={!!saved} />

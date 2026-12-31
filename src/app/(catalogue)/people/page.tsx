@@ -9,13 +9,10 @@ import {
   getAuthorCoverPreviews,
   getAuthorCount,
   getDistinctNationalities,
-  getDistinctGenders,
-  getDistinctZodiacSigns,
-  getAuthorBirthYearRange,
-  getAuthorDeathYearRange,
+  getPeopleDemographics,
+  hasPeople,
   getPeopleFilterOptions,
-  getPersonRoles,
-  getPersonWorkCountsByKind,
+  getPersonCardCredits,
 } from "@/lib/actions/authors";
 import type { PersonRole } from "@/lib/catalogue/person-roles";
 import { WORK_KINDS, type WorkKind } from "@/lib/catalogue/kinds";
@@ -133,13 +130,19 @@ function peopleQuery(searchParams: PeopleParams) {
     favourites: favouritesOnly(searchParams.favourites) || undefined,
   };
 
+  // Paging and sorting leave the total unchanged. Only a narrowed list
+  // needs a separate existence check to distinguish "no matches" from empty.
+  const total = getAuthorCount({ search, filters });
+  const anyone = search?.trim() || Object.values(filters).some((v) => v !== undefined)
+    ? hasPeople()
+    : total;
   const first = Promise.all([
-    getAuthors({ search, sort, order, limit, offset, filters, includeBiography: false }),
-    getAuthorCount({ search, filters }),
+    getAuthors({ search, sort, order, limit, offset, filters, includeBiography: false, activePosterOnly: true }),
+    total,
   ]);
   // With no people the list is never awaited: its failure must not go unhandled
   first.catch(() => {});
-  return { search, filters, timelineFilters, collections, roles, page, limit, first };
+  return { search, filters, timelineFilters, collections, roles, page, limit, first, anyone };
 }
 
 async function AuthorsContent({
@@ -196,16 +199,11 @@ async function AuthorsContent({
   });
 
   // Authors with no portrait show some of their book covers instead
-  // Cover previews, every card's roles and the Works column's counts: one
-  // query each, never one per card
-  const [previews, rolesById, workCounts, portraits] = await Promise.all([
+  const [previews, { roles: rolesById, workCounts }, portraits] = await Promise.all([
     getAuthorCoverPreviews(
       authors.filter((a) => !a.photoUrl && a.booksCount > 0).map((a) => a.id),
     ),
-    getPersonRoles(authors.map((a) => a.id)),
-    // The Works column and the cards count every collection's works, not
-    // only books: per collection, each work once
-    getPersonWorkCountsByKind(authors.map((a) => a.id)),
+    getPersonCardCredits(authors.map((a) => a.id)),
     showPortraits(authors.filter((a) => !a.photoUrl).map((a) => a.id)),
   ]);
   for (const a of authors) {
@@ -245,14 +243,11 @@ async function AuthorsContent({
  * so the toolbar stays mounted (and keeps focus) while results reload.
  */
 async function AuthorsToolbar() {
-  const [people, nationalities, genders, zodiacSigns, birthYearRange, deathYearRange] =
+  const [people, nationalities, demographics] =
     await Promise.all([
       getPeopleFilterOptions(),
       getDistinctNationalities(),
-      getDistinctGenders(),
-      getDistinctZodiacSigns(),
-      getAuthorBirthYearRange(),
-      getAuthorDeathYearRange(),
+      getPeopleDemographics(),
     ]);
 
   return (
@@ -260,10 +255,7 @@ async function AuthorsToolbar() {
       collections={people.collections}
       roles={people.roles}
       nationalities={nationalities}
-      genders={genders}
-      zodiacSigns={zodiacSigns}
-      birthYearRange={birthYearRange}
-      deathYearRange={deathYearRange}
+      {...demographics}
     />
   );
 }
@@ -287,15 +279,14 @@ export default async function AuthorsPage({ searchParams }: PageProps) {
   }
 
   // Whether anyone exists and the list itself, read side by side
-  const anyone = getAuthorCount();
   const query = peopleQuery(params);
-  if (!(await anyone)) {
+  if (!(await query.anyone)) {
     return (
       <EmptyIndex
         title="People"
         icon={Users}
         empty="No people yet"
-        description="People are the writers, translators, directors, perfumers and painters behind your works. They come with the books, films, perfumes and paintings you add, or add one here."
+        description="People are the writers, translators, performers, directors, perfumers and artists behind your works. They come with the books, shows, films, perfumes and paintings you add, or add one here."
         action={<AuthorCreateDialog />}
       />
     );

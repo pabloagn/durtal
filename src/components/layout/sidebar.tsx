@@ -136,6 +136,7 @@ export function Sidebar({
         </CapAligned>
         <div className={`flex min-w-0 flex-1 font-serif text-2xl tracking-tight ${rail ? "docked:invisible" : ""}`}>
           <Link
+            prefetch={false}
             href="/"
             onClick={closeOnClick}
             className="text-fg-primary whitespace-nowrap touch-hit"
@@ -191,11 +192,13 @@ export function Sidebar({
         <ul className="space-y-0.5">
           {NAV_SECTIONS.map(({ href, label }) => {
             const Icon = SECTION_ICONS[href];
+            // A visible sidebar would otherwise start requests for every section on load.
             const isActive = isSectionActive(href, pathname);
             const go = GO_TO.find((g) => g.href === href);
             return (
               <li key={href}>
                 <Link
+                  prefetch={false}
                   href={href}
                   onClick={closeOnClick}
                   // Collapsed, the link is an icon: its tooltip names it

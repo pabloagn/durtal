@@ -31,6 +31,7 @@ export function DomainTileCard({
   return (
     <div className={WORK_CARD}>
       <Link
+        prefetch={false}
         href={tile.href}
         aria-label={tile.title}
         className="absolute inset-0 z-10 rounded-sm"

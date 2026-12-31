@@ -1,6 +1,6 @@
 import { AuthorCard } from "@/components/authors/author-card";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
-import { getAuthors, getAuthorCoverPreviews, getPersonRoles, getPersonWorkCountsByKind } from "@/lib/actions/authors";
+import { getAuthors, getAuthorCoverPreviews, getPersonCardCredits } from "@/lib/actions/authors";
 import type { WorkKind } from "@/lib/catalogue/kinds";
 import { showPortraits } from "@/lib/shows/people";
 import { mediaCrop } from "@/lib/utils/media-style";
@@ -10,7 +10,7 @@ import { mediaUrl } from "@/lib/s3/media-url";
 /** Use the directory's ordering, artwork, role badges and per-medium counts. */
 export async function recentPeople(scope: WorkKind | undefined, limit: number) {
   const people = await getAuthors({
-    sort: "recent", limit, includeBiography: false,
+    sort: "recent", limit, includeBiography: false, activePosterOnly: true,
     filters: scope ? { collections: [scope] } : undefined,
   });
   if (!people.length) return [];
@@ -32,15 +32,17 @@ export async function recentPeople(scope: WorkKind | undefined, limit: number) {
     };
   });
   const missing = cards.filter((p) => !p.photoUrl).map((p) => p.id);
-  const [portraits, covers, roles, counts] = await Promise.all([
-    showPortraits(missing), getAuthorCoverPreviews(missing), getPersonRoles(ids), getPersonWorkCountsByKind(ids),
+  const [portraits, covers, { roles, workCounts }] = await Promise.all([
+    showPortraits(missing),
+    getAuthorCoverPreviews(cards.filter((p, i) => !p.photoUrl && people[i].workAuthors.length > 0).map((p) => p.id)),
+    getPersonCardCredits(ids),
   ]);
   return cards.map((p) => ({
     ...p,
     photoUrl: p.photoUrl || portraits.get(p.id) || null,
     coverPreviews: covers[p.id] ?? [],
     roles: roles[p.id] ?? [],
-    workCounts: counts[p.id] ?? {},
+    workCounts: workCounts[p.id] ?? {},
     preferKind: scope,
   }));
 }

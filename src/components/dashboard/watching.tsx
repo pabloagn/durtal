@@ -18,7 +18,7 @@ export function watchingCards({
     const progress = `${count} of ${aired} watched`;
     const href = `${tile.href}?episode=${encodeURIComponent(next.id)}#episodes`;
     return [(
-      <Link key={id} href={href} className="group @container flex min-w-0 gap-4 rounded-sm border border-glass-border bg-bg-secondary p-4 transition-colors hover:bg-bg-tertiary">
+      <Link prefetch={false} key={id} href={href} className="group @container flex min-w-0 gap-4 rounded-sm border border-glass-border bg-bg-secondary p-4 transition-colors hover:bg-bg-tertiary">
         <span className="w-12 shrink-0 @xs:w-16">
           <ShowPoster src={tile.imageUrl} frame={tile.posterFrame} title={tile.title} />
         </span>

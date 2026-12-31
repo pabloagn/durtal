@@ -74,7 +74,7 @@ import { EpisodeDialog, Episodes } from "./episodes";
 import { Credits } from "./credits";
 
 export function ShowDetail({ id }: { id: number }) {
-  const { shows, error, loading, reload } = useShows();
+  const { shows, error, libraryError, loading, reload } = useShows();
   const saved = shows.find((s) => s.id === id);
   const preview = useLookup<ShowData>(
     !saved && !loading && !error
@@ -85,6 +85,17 @@ export function ShowDetail({ id }: { id: number }) {
   return (
     <>
       <BackToShows />
+      {libraryError && (
+        <div
+          className="mb-4 flex flex-wrap items-center gap-2 text-sm text-fg-secondary"
+          role="alert"
+        >
+          Couldn’t refresh your full library.
+          <Button size="sm" onClick={reload}>
+            Try again
+          </Button>
+        </div>
+      )}
       {error ? (
         <LoadError error={error} retry={reload} />
       ) : preview.error ? (
@@ -134,7 +145,7 @@ function factsFor(key: ShowFilterKey, values: string[]) {
 
 type Editor = "poster" | "backdrop" | "review" | "organise" | "remove";
 function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
-  const { act, busy, settings } = useShows();
+  const { act, busy, settings, partial, libraryError } = useShows();
   // On a direct visit or Back the section may not exist until the series
   // loads. The episode guide handles its own season and episode deep links.
   useLayoutEffect(() => {
@@ -450,7 +461,11 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
       </DetailColumns>
       {related.length > 0 && (
         <div id="related" tabIndex={-1} className="scroll-mt-20 outline-none">
-          <ShowShelf title="More like this" hits={related} />
+          {partial ? (
+            !libraryError && <LoadingShows view="results" />
+          ) : (
+            <ShowShelf title="More like this" hits={related} />
+          )}
         </div>
       )}
       {active && editor === "review" && (

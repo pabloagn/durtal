@@ -106,6 +106,7 @@ function renderBookCell(book: DetailedBookItem, key: string, isSelecting = false
       return (
         <div className="flex items-center gap-2">
         <Link
+          prefetch={false}
           href={`/library/${book.slug}`}
           className="flex items-center gap-2 hover:text-accent-primary"
         >

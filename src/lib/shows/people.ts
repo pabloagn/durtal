@@ -349,28 +349,32 @@ export function viewedCredits({ episodes, credits, events }: Viewing) {
 }
 
 export async function personTelevision(personId: string) {
-  const [person] = resultRows<{ id: number; photo: string | null }>(
-    await db.execute(sql`
-    select tmdb_id as id, profile_path as photo from show_people where person_id=${personId}::uuid`),
-  );
-  if (!person) return null;
+  // One read. A left join retains a saved TV identity even when all its
+  // shows are archived. A person credited twice still has one row per show.
   // No plot, title, future role or still goes to the client via People.
-  const rows = resultRows<Viewing & { id: string }>(
+  const rows = resultRows<Viewing & { id: string | null; tmdbId: number; photo: string | null }>(
     await db.execute(sql`
-    select s.work_id as id,
+    select sp.tmdb_id as "tmdbId", sp.profile_path as photo, s.work_id as id,
       coalesce((select jsonb_agg(jsonb_build_object('id',e->>'id','runtime',e->'runtime'))
         from jsonb_array_elements(s.data->'episodes') e), '[]') as episodes,
-      coalesce((select jsonb_agg(c) from jsonb_array_elements(s.data->'credits') c
-        where c->>'id'=${String(person.id)}), '[]') as credits,
-      coalesce(s.personal#>'{log,events}','[]') as events
-    from show_details s where not s.archived and exists (select 1 from work_credits wc
-      where wc.work_id=s.work_id and wc.person_id=${personId}::uuid)`),
+      coalesce((select jsonb_agg(jsonb_build_object('job',c->'job','character',c->'character','episodes',c->'episodes'))
+        from jsonb_array_elements(s.data->'credits') c where c->>'id'=sp.tmdb_id::text), '[]') as credits,
+      coalesce((select jsonb_agg(jsonb_build_object('episodeId',e->'episodeId'))
+        from jsonb_array_elements(s.personal#>'{log,events}') e), '[]') as events
+    from show_people sp
+    left join show_details s on not s.archived and s.work_id in
+       (select wc.work_id from work_credits wc where wc.person_id=${personId}::uuid)
+    where sp.person_id=${personId}::uuid`),
   );
+  const person = rows[0];
+  if (!person) return null;
+  const byShow = new Map<string, ReturnType<typeof viewedCredits>>();
+  for (const row of rows) if (row.id) byShow.set(row.id, viewedCredits(row));
   return {
-    href: `/shows?person=${person.id}`,
-    tmdbId: person.id,
+    href: `/shows?person=${person.tmdbId}`,
+    tmdbId: person.tmdbId,
     photo: showImage(person.photo, "portrait") || null,
     originalPhoto: showImage(person.photo, "original") || null,
-    byShow: new Map(rows.map((row) => [row.id, viewedCredits(row)])),
+    byShow,
   };
 }

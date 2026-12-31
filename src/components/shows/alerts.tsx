@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { getEntries, record } from "@/lib/notifications/history";
 import {
   alertCheck,
@@ -52,11 +52,23 @@ function write(state: AlertHistory) {
   }
 }
 
+function subscribeVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
+
 export function ShowAlerts() {
   const { shows, today, settings, loading, busy, refreshSchedules } =
     useShows();
+  // A 304 keeps the original shows array. Foreground visits must still retry
+  // an interrupted check, without invalidating the whole library to do it.
+  const visible = useSyncExternalStore(
+    subscribeVisibility,
+    () => !document.hidden,
+    () => false,
+  );
   useEffect(() => {
-    if (loading || busy || !today || document.hidden) return;
+    if (loading || busy || !today || !visible || document.hidden) return;
     const query = alertCheck(shows, settings);
     const stamp = today + "?" + query;
     function update(updates?: AlertUpdates) {
@@ -141,6 +153,6 @@ export function ShowAlerts() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [shows, today, settings, loading, busy, refreshSchedules]);
+  }, [shows, today, settings, loading, busy, refreshSchedules, visible]);
   return null;
 }

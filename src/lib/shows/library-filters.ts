@@ -395,26 +395,16 @@ export function showGroups(
   });
 }
 
-export function filterShows(
-  shows: Show[],
-  filters: ShowFilters,
-  query: string,
-  sort: string,
-  direction?: ShowOrder,
-) {
-  const tokens = searchTokens(query);
-  const active = keys.filter((key) => filters[key]?.length);
-  const matches = shows.filter((show) => {
-    if (!filters.status?.length && show.archived) return false;
-    // Any selected value in a group, every selected group together.
-    if (
-      !active.every((key) =>
-        values(show, key).some((v) => filters[key].includes(v)),
-      )
-    )
-      return false;
-    if (!tokens.length) return true;
-    const text = normalizeSearchText(
+// Rows and their credit lists are immutable snapshots. A save only replaces
+// the affected row, so keep the other names folded across searches and edits.
+const searchableShows = new WeakMap<Show, string>();
+const searchableCredits = new WeakMap<Show["credits"], string[]>();
+
+function matchesText(show: Show, tokens: string[]) {
+  if (!tokens.length) return true;
+  let text = searchableShows.get(show);
+  if (text === undefined) {
+    text = normalizeSearchText(
       [
         show.title,
         show.originalTitle,
@@ -428,13 +418,43 @@ export function filterShows(
         ...show.genres,
       ].join(" "),
     );
-    const missing = tokens.filter((token) => !text.includes(token));
-    if (!missing.length) return true;
-    // A full name must belong to one credit, even in casts of hundreds.
-    return show.credits.some((credit) => {
-      const name = normalizeSearchText(credit.name);
-      return missing.every((token) => name.includes(token));
-    });
+    searchableShows.set(show, text);
+  }
+  const missing = tokens.filter((token) => !text.includes(token));
+  if (!missing.length) return true;
+  // A full name must belong to one person. Do not join different cast members.
+  let names = searchableCredits.get(show.credits);
+  if (!names) {
+    names = [...new Set(show.credits.map((credit) => credit.name))].map(
+      normalizeSearchText,
+    );
+    searchableCredits.set(show.credits, names);
+  }
+  return names.some((name) => missing.every((token) => name.includes(token)));
+}
+
+export function filterShows(
+  shows: Show[],
+  filters: ShowFilters,
+  query: string,
+  sort: string,
+  direction?: ShowOrder,
+) {
+  const tokens = searchTokens(query);
+  const active = keys.filter((key) => filters[key]?.length);
+  const credits = new Set(filters.credit);
+  const matches = shows.filter((show) => {
+    if (!filters.status?.length && show.archived) return false;
+    // Any selected value in a group, every selected group together.
+    if (
+      !active.every((key) =>
+        key === "credit"
+          ? show.credits.some((credit) => credits.has(String(credit.id)))
+          : values(show, key).some((v) => filters[key].includes(v)),
+      )
+    )
+      return false;
+    return matchesText(show, tokens);
   });
   const { sort: key, order } = showOrder(sort, direction);
   const sign = order === "asc" ? 1 : -1;

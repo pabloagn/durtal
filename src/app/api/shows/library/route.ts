@@ -1,5 +1,6 @@
 import { crossOriginRefusal } from "@/lib/api/same-origin";
-import { library, saveShow } from "@/lib/shows/store";
+import { library, librarySummary, saveShow } from "@/lib/shows/store";
+import { libraryResponse } from "@/lib/shows/library-response";
 import { requestSchema, ShowError } from "@/lib/shows/tracking";
 import { ExternalFetchError } from "@/lib/api/external-fetch";
 import { CACHE_TAGS, invalidate } from "@/lib/cache";
@@ -17,9 +18,11 @@ export async function GET(request: Request) {
     return json({ error: "Invalid show." }, 400);
   if (params.get("only") === "1")
     return detail
-      ? json(await library(detail, detail))
+      ? libraryResponse(request, await library(detail, detail))
       : json({ error: "Choose a show." }, 400);
-  return json(await library(detail));
+  if (detail) return libraryResponse(request, await library(detail));
+  const snapshot = await librarySummary();
+  return libraryResponse(request, snapshot.library, snapshot.etag);
 }
 export async function POST(request: Request) {
   const refused = crossOriginRefusal(request);

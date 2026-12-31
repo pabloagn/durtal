@@ -21,22 +21,22 @@ describe("the perfume home's results", () => {
     mocks.getPerfumeCount.mockResolvedValue(50);
     // Page 30,000 of 48 is an offset past the list's 1,000,000 cap
     await expect(
-      PerfumeResults({ params: { page: "30000", q: "iris" } }),
+      PerfumeResults({ params: { page: "30000", q: "iris" }, all: 100 }),
     ).rejects.toThrow("NEXT_REDIRECT /perfumes?page=2&q=iris");
     expect(mocks.getPerfumes).not.toHaveBeenCalled();
   });
 
   it("reads nothing when nothing matches, whatever the page", async () => {
     mocks.getPerfumeCount.mockResolvedValue(0);
-    const element = await PerfumeResults({ params: { page: "30000" } });
+    const element = await PerfumeResults({ params: { page: "30000", q: "iris" }, all: 100 });
     expect(mocks.getPerfumes).not.toHaveBeenCalled();
     expect(element.props).toMatchObject({ perfumes: [], pagination: { total: 0 } });
   });
 
   it("reads the page it shows", async () => {
-    mocks.getPerfumeCount.mockResolvedValue(50);
     mocks.getPerfumes.mockResolvedValue([{ id: "a" }]);
-    const element = await PerfumeResults({ params: { page: "2" } });
+    const element = await PerfumeResults({ params: { page: "2" }, all: 50 });
+    expect(mocks.getPerfumeCount).not.toHaveBeenCalled();
     expect(mocks.getPerfumes).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 48, offset: 48 }),
     );

@@ -8,7 +8,7 @@ import {
   resetDisposableDatabase,
 } from "./helpers/disposable-database";
 import { series } from "../shows/fixture";
-import { library, saveShow } from "@/lib/shows/store";
+import { library, librarySummary, saveShow } from "@/lib/shows/store";
 import { getShowPerson, saveShowPerson, withPeople } from "@/lib/shows/people";
 import { backupOf, type RequestData } from "@/lib/shows/tracking";
 
@@ -54,6 +54,41 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
   });
   afterAll(async () => {
     await client?.end();
+  });
+  it("reuses only unchanged summaries and sees edits made outside Shows", async () => {
+    const first = await librarySummary();
+    const second = await librarySummary();
+    expect(second.etag).toEqual(first.etag);
+    expect(second.library).toEqual(await library());
+    expect(second.library.shows[0].credits).toBe(first.library.shows[0].credits);
+    const work = first.library.shows[0].workId;
+    const [list] = await client!`insert into collections(name) values ('New') returning id`;
+    await client!`insert into collection_works(collection_id, work_id) values (${list.id}, ${work})`;
+    const listed = await librarySummary();
+    expect(listed.etag).not.toEqual(second.etag);
+    expect(listed.library.shows[0].collectionIds).toEqual([list.id]);
+    await client!`update collections set name='Renamed' where id=${list.id}`;
+    const renamed = await librarySummary();
+    expect(renamed.etag).not.toEqual(listed.etag);
+    expect(renamed.library.collections).toContainEqual({ id: list.id, name: "Renamed" });
+    await client!`update works set rating=3.5 where id=${work}`;
+    const rated = await librarySummary();
+    expect(rated.etag).not.toEqual(renamed.etag);
+    expect(rated.library.shows[0].log.showRating).toBe(3.5);
+    await run({ type: "edit", id: 88, tags: ["Comedy"] }, 1);
+    const edited = await librarySummary();
+    expect(edited.etag).not.toEqual(rated.etag);
+    await client!`update keywords set name='Drama' where name='Comedy'`;
+    const tagged = await librarySummary();
+    expect(tagged.etag).not.toEqual(edited.etag);
+    expect(tagged.library.shows[0].tags).toEqual(["Drama"]);
+    expect(tagged.library).toEqual(await library());
+    const nextDay = await librarySummary("2099-06-01");
+    expect(nextDay.etag).not.toEqual(tagged.etag);
+    expect(nextDay.library.today).toBe("2099-06-01");
+    expect(JSON.stringify(nextDay.library)).not.toContain("only on server");
+    await client!`delete from works where id=${work}`;
+    expect((await librarySummary("2099-06-01")).library.shows).toHaveLength(0);
   });
   it("uses a single work, stable People links and a private raw snapshot", async () => {
     await run(add);

@@ -160,6 +160,7 @@ function CardCover({ href, cover, actions }: { href: string; cover: ReactNode; a
           no letter or digit, "!!!", shows none), then the cover's marks
           ("Rare", "eBook available"), which a label would hide */}
       <Link
+        prefetch={false}
         href={href}
         className={`block ${isSelecting ? "pointer-events-none" : ""}`}
         tabIndex={isSelecting ? -1 : undefined}
@@ -184,6 +185,7 @@ function CardTextLink({ href, title }: { href: string; title: string }) {
   const isSelecting = useContext(CardSelecting);
   return (
     <Link
+      prefetch={false}
       href={href}
       aria-label={title}
       className={`absolute inset-0 z-10 ${isSelecting ? "pointer-events-none" : ""}`}

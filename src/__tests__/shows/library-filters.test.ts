@@ -34,7 +34,11 @@ it("links exact People identities, counts a multi-role credit once and keeps a s
   const groups = showGroups(data, [], false, filters, "MX");
   expect(groups.find((g) => g.key === "credit")?.options).toEqual([
     { label: director.name + " · Director · Example", value: "56", count: 1 },
-    { label: director.name + " · Director · Other title", value: "89", count: 1 },
+    {
+      label: director.name + " · Director · Other title",
+      value: "89",
+      count: 1,
+    },
   ]);
   expect(groups.find((g) => g.key === "streaming")?.options).toEqual([
     { label: "One · MX", value: "MX:One", count: 1 },
@@ -220,6 +224,29 @@ describe("Shows library controls", () => {
     ];
     expect(filterShows([show], {}, "Scott Ryan", "title")).toEqual([]);
     expect(filterShows([show], {}, "Ryan Mary drama", "title")).toEqual([show]);
+  });
+  it("reuses normalized credit names and discards them on replacement", () => {
+    const show = tracked();
+    let reads = 0;
+    show.credits = [
+      {
+        ...show.credits[0],
+        get name() {
+          reads++;
+          return "Anaïs Rivera";
+        },
+      },
+    ];
+    expect(filterShows([show], {}, "drama", "title")).toHaveLength(1);
+    expect(reads).toBe(0);
+    expect(filterShows([show], {}, "anais", "title")).toHaveLength(1);
+    expect(filterShows([show], {}, "rivera anais", "title")).toHaveLength(1);
+    expect(reads).toBe(1);
+    const replacement = { ...show, credits: tracked().credits };
+    expect(filterShows([replacement], {}, "anais", "title")).toEqual([]);
+    expect(filterShows([replacement], {}, "an example", "title")).toHaveLength(
+      1,
+    );
   });
   it("round-trips detail links and repeated values with punctuation and clears legacy keys", () => {
     const params = new URLSearchParams(

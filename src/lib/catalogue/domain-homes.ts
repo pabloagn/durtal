@@ -6,6 +6,7 @@ import { PAINTING_SORTS } from "@/lib/validations/paintings";
 import { PERFUME_SORTS } from "@/lib/validations/perfumes";
 import { catalogueDateYears } from "./dates";
 import { cache } from "react";
+import { batchedRows } from "@/lib/db/read-batch";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
@@ -160,6 +161,6 @@ export async function loadDomainCounts(kind: HomeKind) {
  * shared by the header's Add and the page's body.
  */
 export const catalogueIsEmpty = cache(async () => {
-  const [row] = resultRows<{ empty: boolean }>(await db.execute(sql`select not exists (select 1 from works w where w.kind<>'show' or exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)) as empty`));
+  const [row] = await batchedRows<{ empty: boolean }>(sql`select not exists (select 1 from works w where w.kind<>'show' or exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)) as empty`);
   return row.empty;
 });

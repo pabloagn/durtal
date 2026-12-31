@@ -58,7 +58,7 @@ vi.mock("@/lib/color/extract-palette", () => ({
     extractedAt: "2026-10-05T00:00:00Z",
   })),
 }));
-import { getWorks, getWorkCount, type WorkFilters } from "@/lib/actions/works";
+import { getWorks, getWorksWith, getWorkCount, type WorkFilters } from "@/lib/actions/works";
 import { getWorksForTimeline } from "@/lib/actions/work-timeline";
 import { getLibraryFilterOptions } from "@/lib/actions/library-filters";
 import { backfillCoverColors } from "@/lib/color/backfill";
@@ -310,6 +310,18 @@ describe.skipIf(!url)("library filters with PostgreSQL", () => {
       const poster = w.media.find((m) => m.type === "poster" && m.isActive);
       return poster?.thumbnailS3Key ?? poster?.s3Key ?? w.editions[0]?.thumbnailS3Key ?? w.editions[0]?.coverS3Key;
     })).toEqual(want);
+    const [grid, alongside] = await getWorksWith({ sort: "title", limit: 10 }, async (ids) => ids);
+    expect(grid.map((w) => w.id)).toEqual(alongside);
+    expect(byTitle(grid, (w) => w.title, (w) =>
+      w.media[0]?.thumbnailS3Key ?? w.media[0]?.s3Key ?? w.editions[0]?.thumbnailS3Key ?? w.editions[0]?.coverS3Key,
+    )).toEqual(want);
+    for (const work of grid) {
+      const full = cards.find((c) => c.id === work.id)!;
+      expect(work.editions.length).toBeLessThanOrEqual(1);
+      expect(work.media.length).toBeLessThanOrEqual(1);
+      expect(work.copyCount).toBe(full.editions.reduce((n, e) => n + e.instances.length, 0));
+      expect(work).not.toHaveProperty("notes");
+    }
     // The carousel, people and recommender cards: one edition, the cover
     // edition, and every copy of the book counted, not that edition's
     const carousel = await db.query.works.findMany({

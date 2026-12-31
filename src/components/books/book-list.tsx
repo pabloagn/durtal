@@ -163,6 +163,7 @@ export function BookList({ books, isSelecting = false, selectedIds, onSelect }: 
           data-book-row=""
         >
           <Link
+            prefetch={false}
             href={`/library/${book.slug}`}
             className={`col-span-2 flex min-w-0 flex-1 items-start gap-3 ${isSelecting ? "pointer-events-none" : ""}`}
             tabIndex={isSelecting ? -1 : undefined}

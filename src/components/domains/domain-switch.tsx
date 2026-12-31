@@ -38,6 +38,7 @@ export function DomainSwitch({
           return (
             <li key={kind} className="max-sm:flex-1">
               <Link
+                prefetch={false}
                 href={domainSwitchHref(kind, params)}
                 aria-current={active ? "page" : undefined}
                 className={`inline-flex h-8 items-center gap-2 rounded-sm border px-3 text-sm transition-colors pointer-coarse:h-11 max-sm:w-full max-sm:justify-center max-sm:px-0.5 max-sm:text-xs ${

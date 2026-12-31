@@ -142,6 +142,7 @@ export function EpisodeListItem({
   return (
     <li className="first:rounded-t-sm last:rounded-b-sm">
       <Link
+        prefetch={false}
         href={
           showHref(show) +
           "?episode=" +

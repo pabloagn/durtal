@@ -42,7 +42,8 @@ describe("the empty dashboard", () => {
     const page = source("app/(catalogue)/page.tsx");
     const content = page.slice(page.indexOf("async function DashboardContent"));
     expect(content).toMatch(/await Promise\.all\(\[\s*catalogueIsEmpty\(\),/);
-    expect(content.indexOf("if (empty) return <EmptyCatalogue />;")).toBeLessThan(content.indexOf("<LibraryIndex"));
+    expect(content).toMatch(/if \(empty\) \{\s*await shelves;\s*return <EmptyCatalogue \/>;/);
+    expect(content.indexOf("<LibraryIndex")).toBeLessThan(content.indexOf("<DashboardShelves"));
     expect(page).toContain("(await catalogueIsEmpty()) ? null : <DashboardActions scope={scope} />");
     expect(page).not.toContain("DomainAddLink");
   });

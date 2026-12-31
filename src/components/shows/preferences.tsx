@@ -48,6 +48,7 @@ function Toggle({
   );
 }
 export function ShowPreferences() {
+  const { partial, error, reload } = useShows();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -88,7 +89,19 @@ export function ShowPreferences() {
                 ))}
               </div>
             </section>
-            <Transfer />
+            {partial ? (
+              error ? (
+                <Button size="sm" onClick={reload}>
+                  Retry loading library
+                </Button>
+              ) : (
+                <p role="status" className="text-sm text-fg-secondary">
+                  Loading your library for backup and import…
+                </p>
+              )
+            ) : (
+              <Transfer />
+            )}
             <section>
               <h3 className="type-group-title mb-2">Credits</h3>
               <ShowAttribution />

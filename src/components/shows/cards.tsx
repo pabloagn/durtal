@@ -351,6 +351,7 @@ export function NextCard({
             }
           >
             <Link
+              prefetch={false}
               className="hover:text-fg-heading after:absolute after:inset-0"
               href={showHref(show)}
             >

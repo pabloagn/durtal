@@ -1,28 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream } from "react-dom/server";
 import type { PersonWorkCredit } from "@/lib/actions/authors";
 
 // A person's page, rendered with its data mocked. Design polish 2: each role
 // is a line that names its count ("Author · 2 books"). SLN-793: the roles
 // keep one order, Author first, whatever the titles.
-const { data, card, stub } = vi.hoisted(() => ({
-  data: { credits: [] as PersonWorkCredit[] },
+const { data, card, stub, notes, suggestions, shows } = vi.hoisted(() => ({
+  data: { credits: [] as PersonWorkCredit[], translator: false },
+  notes: vi.fn(async () => ({ quotes: 0, notes: 0, translatedQuotes: 2, translatedNotes: 0 })),
+  suggestions: vi.fn(async () => 0),
+  shows: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, { id }]))),
   card: (kind: string) => async (ids: string[]) => ids.map((id) => ({ id, kind })),
   stub: (name: string) => ({ [name]: () => null }),
 }));
 
 vi.mock("@/lib/actions/authors", () => ({
   getAuthorBySlug: async (slug: string) => ({
-    id: "00000000-0000-4000-8000-000000000001", slug, name: "Ana Example", editionContributors: [], media: [],
+    id: "00000000-0000-4000-8000-000000000001", slug, name: "Ana Example", editionContributors: data.translator ? [{ role: "translator", edition: { id: "e1", title: "Translation" } }] : [], media: [],
     isFavourite: false, country: null,
   }),
   getPersonBooks: async () => [],
   getPersonBookCards: async () => [],
   getPersonWorkCredits: async () => data.credits,
 }));
-vi.mock("@/lib/actions/reading-notes", () => ({ getPersonNoteCounts: async () => ({ quotes: 0, notes: 0, translatedQuotes: 0, translatedNotes: 0 }) }));
-vi.mock("@/lib/ebooks/review-queue/suggestions", () => ({ getAuthorEbookSuggestionCount: async () => 0 }));
+vi.mock("@/lib/actions/reading-notes", () => ({ getPersonNoteCounts: notes }));
+vi.mock("@/lib/ebooks/review-queue/suggestions", () => ({ getAuthorEbookSuggestionCount: suggestions }));
 vi.mock("@/lib/ebooks/catalogue-availability", () => ({ catalogueAvailability: async () => new Map() }));
 vi.mock("@/lib/shows/people", () => ({
   personTelevision: async () => data.credits.some((c) => c.kind === "show") ? {
@@ -32,7 +35,7 @@ vi.mock("@/lib/shows/people", () => ({
   } : null,
 }));
 vi.mock("@/lib/catalogue/related-tiles", () => ({
-  loadRelatedTiles: async (ids: string[]) => new Map(ids.map((id) => [id, { id }])),
+  loadRelatedTiles: shows,
 }));
 vi.mock("@/components/domains/domain-tile", () => ({
   DomainTileCard: ({ tile }: { tile: { id: string } }) => createElement("div", { "data-card": tile.id }),
@@ -60,10 +63,13 @@ import AuthorDetailPage from "@/app/(catalogue)/people/[slug]/page";
 const credit = (kind: PersonWorkCredit["kind"], roleId: string, role: string, workId: string, title: string): PersonWorkCredit =>
   ({ kind, roleId, role, workId, title, slug: null });
 
-async function render(credits: PersonWorkCredit[]) {
+async function render(credits: PersonWorkCredit[], translator = false) {
   data.credits = credits;
+  data.translator = translator;
   const page = await AuthorDetailPage({ params: Promise.resolve({ slug: "ana-example" }), searchParams: Promise.resolve({}) });
-  const html = renderToStaticMarkup(page);
+  const stream = await renderToReadableStream(page);
+  await stream.allReady;
+  const html = await new Response(stream).text();
   const lines = [...html.matchAll(/<span[^>]*data-person-credit=""[^>]*>([^<]*)<\/span>/g)].map((m) => m[1].replaceAll("&#x27;", "'"));
   return { html, lines };
 }
@@ -78,6 +84,22 @@ describe("a person's credits", () => {
       credit("book", "book.author", "Author", "w4", "Zuleika"),
     ]);
     expect(lines).toEqual(["Author · 2 books", "Translator · 1 book", "Editor · 1 book"]);
+  });
+
+  it("skips reading queries for TV-only credits and preserves translated quotes without authored books", async () => {
+    notes.mockClear();
+    suggestions.mockClear();
+    shows.mockClear();
+    const tv = await render([credit("show", "show.cast", "Cast", "s1", "Utopia")]);
+    expect(tv.html).toContain('data-card="s1"');
+    expect(shows).toHaveBeenCalledTimes(1);
+    expect(notes).not.toHaveBeenCalled();
+    expect(suggestions).not.toHaveBeenCalled();
+    const translation = await render([credit("book", "book.edition.translator", "Translator", "w1", "Book")], true);
+    expect(notes).toHaveBeenCalledTimes(1);
+    expect(suggestions).not.toHaveBeenCalled();
+    expect(shows).toHaveBeenCalledTimes(1);
+    expect(translation.html).toContain('href="/reading/notes?translator=00000000-0000-4000-8000-000000000001">2 quotes</a>');
   });
 
   it("links a filmography and keeps repeat viewings separate from roles", async () => {

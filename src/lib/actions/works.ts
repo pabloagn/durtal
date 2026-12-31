@@ -119,20 +119,8 @@ export type WorksQuery = {
   filters?: WorkFilters;
 };
 
-export async function getWorks(opts?: WorksQuery) {
-  const [results] = await getWorksWith(opts, async () => undefined);
-  return results;
-}
-
-/**
- * The library's page of works, with a read of their ids alongside. When the
- * sort picks the page's ids first (title, author), that read runs with the
- * page's details instead of after them: one round trip fewer (SLN-828).
- */
-export async function getWorksWith<T>(
-  opts: WorksQuery | undefined,
-  alongside: (workIds: string[]) => Promise<T>,
-) {
+/** The API and the library share page membership, filters and ordering. */
+async function workPage(opts?: WorksQuery) {
   const {
     search,
     limit = 50,
@@ -190,10 +178,37 @@ export async function getWorksWith<T>(
       .orderBy(orderBy, asc(works.id))
       .limit(limit)
       .offset(offset);
-  const details = db.query.works.findMany({
-    where: inArray(works.id, pageIds ?? pageOf!),
-    orderBy: [orderBy, asc(works.id)],
-    limit,
+  return {
+    pageIds, sort, resolvedOrder,
+    query: {
+      where: inArray(works.id, pageIds ?? pageOf!),
+      orderBy: [orderBy, asc(works.id)],
+      limit,
+    },
+  };
+}
+
+function ordered<T extends { title: string; id: string }>(
+  results: T[], { sort, pageIds, resolvedOrder }: Awaited<ReturnType<typeof workPage>>,
+) {
+  if (sort === "title") {
+    results.sort((a, b) => compareWorks(a, b, resolvedOrder));
+  }
+
+  if (sort === "authorFirstName" || sort === "authorLastName") {
+    const positions = new Map(pageIds!.map((id, index) => [id, index]));
+    results.sort((a, b) => positions.get(a.id)! - positions.get(b.id)!);
+  }
+
+  return results;
+}
+
+/** Keep the full API record, including all editions, copies and media. */
+export async function getWorks(opts?: WorksQuery) {
+  const page = await workPage(opts);
+  if (page.pageIds?.length === 0) return [];
+  const results = await db.query.works.findMany({
+    ...page.query,
     extras: readingExtras,
     with: {
       workAuthors: {
@@ -234,22 +249,50 @@ export async function getWorksWith<T>(
       },
     },
   });
+  return ordered(results, page);
+}
+
+/** The library grid, list and table need one cover, the author names and
+ * the number of copies across all editions. Skip bios, notes and galleries.
+ * When ids are known, look up e-books alongside these cards. */
+export async function getWorksWith<T>(
+  opts: WorksQuery | undefined,
+  alongside: (workIds: string[]) => Promise<T>,
+) {
+  const page = await workPage(opts);
+  const { pageIds } = page;
+  const details = db.query.works.findMany({
+    ...page.query,
+    columns: {
+      id: true, title: true, slug: true, originalYear: true, rating: true,
+      catalogueStatus: true, acquisitionPriority: true, isRare: true,
+      huntAssessedOn: true, isPoison: true, isFavourite: true,
+    },
+    extras: workCardExtras,
+    with: {
+      workAuthors: {
+        columns: {},
+        with: { author: { columns: { name: true } } },
+        orderBy: [asc(workAuthors.sortOrder), asc(workAuthors.authorId)],
+      },
+      editions: {
+        columns: { ...workCardWith.editions.columns, updatedAt: true },
+        orderBy: coverEditionFirst(editions),
+        limit: 1,
+      },
+      media: {
+        ...workCardWith.media,
+        columns: { ...workCardWith.media.columns, createdAt: true },
+      },
+    },
+  });
   const [results, extra] = pageIds?.length === 0
     ? [[] as Awaited<typeof details>, await alongside([])] as const
     : pageIds
     ? await Promise.all([details, alongside(pageIds)])
     : await details.then(async (rows) => [rows, await alongside(rows.map((row) => row.id))] as const);
 
-  if (sort === "title") {
-    results.sort((a, b) => compareWorks(a, b, resolvedOrder));
-  }
-
-  if (sort === "authorFirstName" || sort === "authorLastName") {
-    const positions = new Map(pageIds!.map((id, index) => [id, index]));
-    results.sort((a, b) => positions.get(a.id)! - positions.get(b.id)!);
-  }
-
-  return [results, extra] as const;
+  return [ordered(results, page), extra] as const;
 }
 
 export async function getWorkCount(search?: string, filters?: WorkFilters) {

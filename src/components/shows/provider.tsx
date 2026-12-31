@@ -13,6 +13,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { readerUuid as requestUuid } from "@/lib/reader/uuid";
 import { toast } from "@/lib/notifications/toast";
 import { writeShow, notifyWatch } from "./save";
+import {
+  emptyLibrary,
+  loadLibrary,
+  replaceShow,
+  type LibrarySnapshot,
+} from "./library-load";
 import type {
   Show,
   ShowAction,
@@ -27,6 +33,8 @@ import { ShowsNavigation } from "./back-to-shows";
 
 interface ShowsContext extends ShowLibrary {
   loading: boolean;
+  partial: boolean;
+  libraryError: string | null;
   busy: boolean;
   error: string | null;
   reload: () => Promise<void>;
@@ -73,9 +81,8 @@ function readSettings() {
   }
 }
 
-const empty: ShowLibrary = { shows: [], today: "", collections: [] };
 export function ShowsProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState(empty),
+  const [data, setData] = useState(emptyLibrary),
     [settings, setSettings] = useState(defaults);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
@@ -85,77 +92,69 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
   const detail = Number(pathname.match(/^\/shows\/tmdb-(\d+)/)?.[1] ?? 0);
   const person = Number(params.get("person"));
   const [ready, setReady] = useState(-1);
-  const current = useRef(empty),
-    version = useRef(0),
+  const current = useRef(emptyLibrary),
+    pending = useRef<AbortController | null>(null),
     writing = useRef(false);
   const latestReload = useRef<() => Promise<void>>(async () => {});
-  const update = useCallback((d: ShowLibrary) => {
+  const update = useCallback((d: LibrarySnapshot) => {
     current.current = d;
     setData(d);
   }, []);
   const load = useCallback(
-    async (navigation: boolean, signal?: AbortSignal) => {
-      const seq = ++version.current;
-      const single = navigation && detail > 0 && !!current.current.today;
+    async (navigation: boolean) => {
+      pending.current?.abort();
+      const controller = new AbortController();
+      pending.current = controller;
       try {
-        const r = await fetch(
-          "/api/shows/library?detail=" + detail + (single ? "&only=1" : ""),
-          {
-            cache: "no-store",
-            signal,
+        await loadLibrary(
+          current.current,
+          detail,
+          navigation,
+          controller.signal,
+          (snapshot) => {
+            if (controller.signal.aborted) return;
+            update(snapshot);
+            setError(null);
+            setReady(detail);
           },
         );
-        if (!r.ok) throw Error();
-        const info: ShowLibrary = await r.json();
-        if (seq === version.current) {
-          if (single && info.today === current.current.today) {
-            const entries = current.current.shows;
-            update({
-              ...info,
-              shows: entries.some((s) => s.id === detail)
-                ? entries.flatMap((s) => (s.id === detail ? info.shows : [s]))
-                : [...info.shows, ...entries],
-            });
-          } else if (single) {
-            // All episode and calendar projections change together at midnight.
-            return latestReload.current();
-          } else update(info);
-          setError(null);
-          setReady(detail);
-        }
+        // A successful conditional GET leaves the snapshot untouched.
+        if (!controller.signal.aborted) setError(null);
       } catch {
-        if (seq === version.current)
+        if (!controller.signal.aborted)
           setError("Couldn’t reach your library. Your history is unchanged.");
+      } finally {
+        if (pending.current === controller) pending.current = null;
       }
     },
     [detail, update],
   );
   const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
-    const controller = new AbortController();
-    const invalidate = () => {
-      version.current++;
-      controller.abort();
-    };
     latestReload.current = reload;
     // On return we already have the saved list and any edits made in detail.
     // Explicit refreshes, changes from other tabs and schedule sync still
     // replace the whole snapshot.
-    if (!detail && current.current.today) {
+    if (!detail && !current.current.partial) {
       setReady(0);
       setError(null);
-    } else void load(true, controller.signal);
+    } else void load(true);
     const resync = () => {
       if (!document.hidden && !writing.current) void reload();
     };
+    // Don't cancel a long download when tab visibility flaps on mobile.
+    const visible = () => {
+      if (!pending.current) resync();
+    };
     window.addEventListener("durtal:shows-changed", resync);
-    document.addEventListener("visibilitychange", resync);
+    document.addEventListener("visibilitychange", visible);
     const timer = setInterval(resync, 30 * 60 * 1000);
     return () => {
-      invalidate();
+      pending.current?.abort();
+      pending.current = null;
       clearInterval(timer);
       window.removeEventListener("durtal:shows-changed", resync);
-      document.removeEventListener("visibilitychange", resync);
+      document.removeEventListener("visibilitychange", visible);
     };
   }, [detail, load, reload]);
   useEffect(() => {
@@ -198,7 +197,10 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
       /* An offline visit can continue with the saved schedule. */
     } finally {
       refreshing.current = false;
-      if (changed && !writing.current) await latestReload.current();
+      if (changed) {
+        current.current = { ...current.current, etag: null };
+        if (!writing.current) await latestReload.current();
+      }
     }
     return synced;
   }, []);
@@ -230,15 +232,11 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
           latestReload.current,
         );
         const show = result.shows[0] ?? null;
-        version.current++;
-        update({
-          ...result,
-          shows: [
-            ...result.shows,
-            ...current.current.shows.filter((s) => s.id !== action.id),
-          ],
-        });
-        if (latestReload.current !== reload) void latestReload.current();
+        pending.current?.abort();
+        const next = replaceShow(current.current, result, action.id, true);
+        update(next);
+        if (latestReload.current !== reload || next.partial)
+          void latestReload.current();
         if ((action.type === "watch" || action.type === "watchAll") && show) {
           notifyWatch(
             show,
@@ -287,13 +285,15 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     },
     [reload, update, router],
   );
+  const detailReady = detail > 0 && ready === detail;
   return (
     <Context.Provider
       value={{
         ...data,
-        loading: ready !== detail && (detail > 0 || !data.today),
+        loading: detail ? !detailReady : data.partial,
         busy,
-        error,
+        error: detailReady ? null : error,
+        libraryError: detailReady ? error : null,
         settings,
         configure,
         refreshSchedules,
@@ -306,7 +306,7 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
         <ShowsNavigation
           pathname={pathname}
           search={params.toString()}
-          ready={!!data.today}
+          ready={!data.partial}
         >
           {children}
         </ShowsNavigation>
@@ -321,7 +321,7 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
             }}
           />
         )}
-        {ready === detail && !error && <ShowAlerts />}
+        {ready === detail && !data.partial && !error && <ShowAlerts />}
       </PersonArtworkProvider>
     </Context.Provider>
   );
