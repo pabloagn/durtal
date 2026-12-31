@@ -109,6 +109,12 @@ export function showGroups(
     for (const value of filters[key] ?? [])
       if (!counts.has(value)) counts.set(value, 0);
     if (!counts.size) return [];
+    if (
+      key === "status" &&
+      !counts.get("archived") &&
+      !filters.status?.includes("archived")
+    )
+      counts.delete("archived");
     const options = Array.from(counts, ([value, count]) => ({
       value,
       count,
@@ -120,7 +126,9 @@ export function showGroups(
     }));
     if (key !== "status" && key !== "mark")
       options.sort((a, b) => a.label.localeCompare(b.label));
-    return [{ key, label: filterNames[key], options }];
+    return [
+      { key, label: filterNames[key], section: filterNames[key], options },
+    ];
   });
 }
 
@@ -150,10 +158,15 @@ export function filterShows(
         ...show.networks,
         ...show.tags,
         ...show.genres,
-        ...show.credits.map((credit) => credit.name),
       ].join(" "),
     );
-    return tokens.every((token) => text.includes(token));
+    const missing = tokens.filter((token) => !text.includes(token));
+    if (!missing.length) return true;
+    // A full name must belong to one credit, even in casts of hundreds.
+    return show.credits.some((credit) => {
+      const name = normalizeSearchText(credit.name);
+      return missing.every((token) => name.includes(token));
+    });
   });
   return matches.sort((a, b) => {
     const title = a.title.localeCompare(b.title) || a.id - b.id;

@@ -92,6 +92,16 @@ describe("Shows library controls", () => {
     expect(ids({}, "", "reverse")).toEqual([1, 3, 2]);
     expect(shows.map((s) => s.id)).toEqual([1, 2, 3, 4]);
   });
+  it("does not assemble an actor name from unrelated cast members", () => {
+    const show = tracked();
+    const credit = show.credits[0];
+    show.credits = [
+      { ...credit, name: "Scott Price" },
+      { ...credit, name: "Mary Ryan" },
+    ];
+    expect(filterShows([show], {}, "Scott Ryan", "title")).toEqual([]);
+    expect(filterShows([show], {}, "Ryan Mary drama", "title")).toEqual([show]);
+  });
   it("round-trips detail links and repeated values with punctuation and clears legacy keys", () => {
     const params = new URLSearchParams(
       "view=library&filter=archived&list=collection:list%3A1&list=tag:Rain%2C+snow&genre=Drama&genre=Crime&genre=Drama",

@@ -285,6 +285,7 @@ function Library({ watchlist }: { watchlist: boolean }) {
         <div
           role="group"
           aria-label="Show library controls"
+          data-show-controls=""
           className="grid grid-cols-2 items-center gap-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem] @min-[34rem]:gap-3"
         >
           <div className="col-span-full min-w-0 @min-[34rem]:col-span-1">
@@ -303,9 +304,10 @@ function Library({ watchlist }: { watchlist: boolean }) {
             options={showSorts}
             onChange={(e) => update(filters, e.target.value)}
           />
-          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-72 [&_.glass_label]:[overflow-wrap:anywhere]">
+          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[26rem] [&_.glass_label]:[overflow-wrap:anywhere]">
             <FilterDropdown
               groups={groups}
+              sections={groups.map((group) => group.section)}
               activeFilters={filters}
               onFilterChange={change}
               onClearAll={() => update({})}
