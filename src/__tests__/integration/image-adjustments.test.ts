@@ -502,7 +502,11 @@ describe.skipIf(!url)("shared image adjustments with PostgreSQL", () => {
   it("retains sub-millisecond revision precision and rejects a settings-only stale save", async () => {
     const item = await poster();
     const source = s3ImageSource(item.s3Key);
-    await saveImagePresentation(source, { settings: { contrast: 110 } });
+    // The initial save replaces all settings. Keep the fixture's brightness
+    // so only the rejected stale edit attempts to change it.
+    await saveImagePresentation(source, {
+      settings: { brightness: item.brightness, contrast: 110 },
+    });
     await db.execute(sql`update image_adjustments set updated_at =
       date_trunc('milliseconds', clock_timestamp()) + interval '123 microseconds'
       where asset_key = ${item.s3Key}`);
