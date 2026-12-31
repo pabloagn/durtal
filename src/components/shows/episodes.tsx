@@ -70,7 +70,7 @@ function seasonInfo(list: ShowEpisode[]) {
 }
 
 export function Episodes({ show }: { show: Show }) {
-  const { settings, today, busy, act } = useShows();
+  const { settings, today, watchLocked: busy, act } = useShows();
   const requested = useSearchParams().get("episode");
   const fromLink = show.episodes.find((e) => e.id === requested);
   const events = currentEvents(show);
@@ -434,7 +434,7 @@ export function EpisodeDialog({
   ep: ShowEpisode;
   hide: boolean;
 }) {
-  const { act, today, busy } = useShows();
+  const { act, today, watchLocked: busy } = useShows();
   const [reveal, setReveal] = useState(false);
   const [log, setLog] = useState(false);
   const [review, setReview] = useState(false);
@@ -571,7 +571,7 @@ function WatchDialog({
   repeat,
   onClose,
 }: DialogProps & { season: number; single?: ShowEpisode; repeat?: boolean }) {
-  const { act, busy, today } = useShows();
+  const { act, watchLocked: busy, today } = useShows();
   const [range, setRange] = useState<Range>("season");
   const [which, setWhich] = useState(season);
   const [date, setDate] = useState(single ? today : "");
@@ -589,20 +589,16 @@ function WatchDialog({
   const selected = single
     ? [single]
     : watchSelection(available, today, seen, range, which, through, picked);
-  async function save() {
-    if (!selected.length || busy) return;
-    try {
-      await act({
-        type: "watch",
-        id: show.id,
-        episodeIds: selected.map((e) => e.id),
-        date: date || null,
-        repeat,
-      });
-      onClose();
-    } catch {
-      /* Keep the selection on failure. */
-    }
+  function save() {
+    if (!selected.length || busy || date > today) return;
+    void act({
+      type: "watch",
+      id: show.id,
+      episodeIds: selected.map((e) => e.id),
+      date: date || null,
+      repeat,
+    }).catch(() => {});
+    onClose();
   }
   return (
     <Dialog
@@ -711,7 +707,7 @@ function WatchDialog({
         </Button>
         <Button
           variant="primary"
-          disabled={!selected.length}
+          disabled={!selected.length || date > today}
           busy={busy}
           onClick={save}
         >

@@ -35,11 +35,13 @@ export async function POST(request: Request) {
   if (!parsed.success)
     return json({ error: "Check the values and try again." }, 400);
   try {
-    await saveShow(parsed.data);
+    const watch = await saveShow(parsed.data);
     revalidatePath("/shows", "layout");
     for (const route of ["/", "/collections", "/people"]) revalidatePath(route);
     if (parsed.data.action.type === "sync")
       return new Response(null, { status: 204 });
+    if (watch && request.headers.get("X-Durtal-Watch") === "1")
+      return json({ watch });
     const { action } = parsed.data;
     if (action.type === "import" || (action.type === "edit" && action.tags))
       invalidate(CACHE_TAGS.keywords);

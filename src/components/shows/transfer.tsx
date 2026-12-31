@@ -93,7 +93,7 @@ export function ShowTransfer() {
       <div className="grid gap-2 pt-1 @min-[21rem]:grid-cols-3">
         <Button
           size="sm"
-          disabled={running || !shows.length}
+          disabled={busy || running || !shows.length}
           onClick={() => download(false)}
         >
           <Download strokeWidth={1.5} />
@@ -101,7 +101,7 @@ export function ShowTransfer() {
         </Button>
         <Button
           size="sm"
-          disabled={running || !shows.length}
+          disabled={busy || running || !shows.length}
           onClick={() => download(true)}
         >
           History CSV
