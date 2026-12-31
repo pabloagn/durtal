@@ -1,30 +1,19 @@
 import { Suspense, type ReactNode } from "react";
-import { catalogueAvailability } from "@/lib/ebooks/catalogue-availability";
-import { collectionCounts } from "@/lib/collections/counts";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { libraryStatsReads } from "@/lib/actions/utils/library-stats";
-import {
-  getCollectionCoverPreviews,
-  getCollections,
-} from "@/lib/actions/collections";
+import { getCollectionCoverPreviews, getCollections } from "@/lib/actions/collections";
 import { DOMAIN_ORDER, WORK_DOMAINS } from "@/lib/catalogue/domains";
-import {
-  catalogueIsEmpty,
-  loadDomainCounts,
-  loadRecentTiles,
-  type HomeKind,
-} from "@/lib/catalogue/domain-homes";
+import { catalogueIsEmpty } from "@/lib/catalogue/domain-homes";
+import { dashboardIndex, dashboardNumbers } from "@/lib/catalogue/dashboard";
+import { isWorkKind, type WorkKind } from "@/lib/catalogue/kinds";
 import { PageHeader } from "@/components/layout/page-header";
 import { SkeletonBlock } from "@/components/shared/skeleton";
-import { BookCard } from "@/components/books/book-card";
 import { CollectionCard } from "@/components/collections/collection-card";
 import { collectionCardIcon } from "@/components/collections/collection-icon";
-import { DomainAddLink } from "@/components/domains/domain-add-link";
-import { DomainTileCard } from "@/components/domains/domain-tile";
-import { mediaCrop } from "@/lib/utils/media-style";
-import { getAuthorCoverPreviews, getPersonRoles } from "@/lib/actions/authors";
-import { RecentPeopleGrid } from "@/components/people/recent-people-grid";
+import { DOMAIN_ICONS } from "@/components/shortcuts/section-icons";
+import { DashboardActions } from "@/components/dashboard/dashboard-actions";
+import { dashboardCards } from "@/components/dashboard/shelves";
+import { RecentPeopleGrid, recentPeople } from "@/components/people/recent-people-grid";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { SectionRail } from "@/components/shared/section-rail";
 import { finishedItem, tileItem } from "@/components/reading/hub-cards";
@@ -34,403 +23,206 @@ import { getRecentlyFinished } from "@/lib/reading/journal";
 import { readingDayStartHour, readingToday } from "@/lib/reading/day";
 import { getGoalProgress } from "@/lib/actions/reading-goals";
 import { readingEstimates } from "@/lib/reading/estimates";
-import { cardReadingOf } from "@/lib/reading/card";
-import { mediaUrl } from "@/lib/s3/media-url";
 import { appTimeZone } from "@/lib/utils/date";
+import { countLabel } from "@/lib/utils/format";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
-import { DashboardStatistics, statisticsReads } from "@/components/statistics/dashboard-statistics";
+import { BookStatistics, DashboardStatistics, bookStatisticsReads } from "@/components/statistics/dashboard-statistics";
 import { Dateline } from "@/components/shared/dateline";
 import { EmptyCatalogue } from "@/components/domains/empty-catalogue";
 import { formatDateline } from "@/lib/utils/dateline";
 
-// The root layout's title template skips a page in its own segment
 export const metadata = { title: { absolute: "Dashboard | Durtal" } };
 
-/*
- * The dashboard is the library's front page (SLN-741): what is being read,
- * what came in, the numbers, then what is curated, best loved and still
- * hunted. The counts sit in one index under the title instead of a block of
- * tiles per collection. Each section has a rule above it and a tick on the
- * section rail (SLN-740).
- */
-
-/** One figure of the index; held while the dashboard loads */
-function Figure({ label, value }: { label: string; value?: number }) {
-  return (
-    // The label is the term; the number shows above it
-    <div className="flex min-w-0 flex-col-reverse justify-end">
-      <dt className="text-xs text-fg-secondary [overflow-wrap:break-word]">{label}</dt>
-      <dd>
-        {value === undefined ? (
-          <SkeletonBlock className="type-stat h-[1lh] w-12" />
-        ) : (
-          <span className="type-stat block tabular-nums text-fg-primary">{value.toLocaleString()}</span>
-        )}
-      </dd>
-    </div>
-  );
-}
-
-const CREATOR_LABELS: Record<HomeKind, string> = {
-  perfume: "Perfumers",
-  film: "Directors",
-  show: "Creators",
-  painting: "Painters",
+const CREATOR: Record<WorkKind, string> = {
+  book: "author", perfume: "perfumer", film: "director", show: "creator", painting: "painter",
 };
 
-interface IndexCounts {
-  books?: { works: number; editions: number; instances: number; authors: number };
-  others?: Partial<Record<HomeKind, { records: number; creators: number }>>;
-}
+type Scope = { scope?: WorkKind };
 
-/**
- * The library's index: each open collection's name, linked to its home, over
- * its figures. Books take two columns: they have four figures.
- */
-function LibraryIndex({ books, others }: IndexCounts) {
-  const kinds = DOMAIN_ORDER.filter((kind): kind is HomeKind => kind !== "book");
+/** Five equal links on a wide screen, five compact rows on a phone. The
+ * index stays global so even an empty selection has a way into its library. */
+function LibraryIndex({ rows, scope }: Scope & { rows?: Awaited<ReturnType<typeof dashboardIndex>> }) {
   return (
-    <div className="grid grid-cols-1 gap-x-8 gap-y-6 border-t border-glass-border pt-6 min-[375px]:grid-cols-2 xl:grid-cols-[repeat(var(--index-columns),minmax(0,1fr))]" style={{ "--index-columns": 2 + kinds.length } as React.CSSProperties} data-dashboard-index="">
-      <IndexGroup kind="book" wide>
-        <Figure label="Books" value={books?.works} />
-        <Figure label="Editions" value={books?.editions} />
-        {/* Named as on Statistics and Settings, and the authors of books as
-            the other collections name their creators (SLN-886) */}
-        <Figure label="Copies" value={books?.instances} />
-        <Figure label="Authors" value={books?.authors} />
-      </IndexGroup>
-      {kinds.map((kind) => (
-        <IndexGroup key={kind} kind={kind}>
-          <Figure label={WORK_DOMAINS[kind].pluralLabel} value={others?.[kind]?.records} />
-          <Figure label={CREATOR_LABELS[kind]} value={others?.[kind]?.creators} />
-        </IndexGroup>
-      ))}
-    </div>
+    <nav aria-label="Catalogue" className="@container border-t border-glass-border" data-dashboard-index="">
+      <div className="grid divide-y divide-glass-border @min-[46rem]:grid-cols-5 @min-[46rem]:divide-x @min-[46rem]:divide-y-0 @min-[46rem]:pt-6">
+        {DOMAIN_ORDER.map((kind) => {
+          const { pluralLabel, basePath } = WORK_DOMAINS[kind];
+          const Icon = DOMAIN_ICONS[kind];
+          const row = rows?.find((r) => r.kind === kind);
+          const active = scope === kind;
+          return (
+            <Link key={kind} href={basePath} prefetch={false}
+              className={`group grid grid-cols-[1fr_auto_auto] items-center gap-x-3 py-3 transition-colors hover:text-accent-primary @min-[46rem]:grid-cols-1 @min-[46rem]:gap-y-1 @min-[46rem]:px-4 @min-[46rem]:py-1 @min-[46rem]:first:pl-0 @min-[46rem]:last:pr-0 ${active ? "text-accent-primary" : "text-fg-primary"}`}>
+              <span className="flex items-center gap-2 text-sm">
+                <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
+                {pluralLabel}
+                <ArrowRight className="ml-auto hidden size-3.5 shrink-0 text-fg-secondary transition-colors group-hover:text-fg-primary @min-[46rem]:block" strokeWidth={1.5} aria-hidden />
+              </span>
+              <span className="order-last min-w-12 text-right font-serif text-lg tabular-nums @min-[46rem]:order-none @min-[46rem]:mt-1 @min-[46rem]:text-left @min-[46rem]:type-stat">
+                {rows ? (row?.records ?? 0).toLocaleString("en") : <SkeletonBlock className="type-stat h-[1lh] w-12" />}
+              </span>
+              <span className="text-xs text-fg-secondary tabular-nums">
+                {rows ? countLabel(row?.creators ?? 0, CREATOR[kind]) : <SkeletonBlock className="h-[1lh] w-16" />}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
   );
 }
 
-function IndexGroup({ kind, wide = false, children }: { kind: keyof typeof WORK_DOMAINS; wide?: boolean; children: ReactNode }) {
-  const domain = WORK_DOMAINS[kind];
-  return (
-    <section aria-label={domain.pluralLabel} className={wide ? "col-span-full xl:col-span-2" : ""}>
-      <Link href={domain.basePath} className="type-caption inline-flex items-center gap-1 transition-colors hover:text-fg-primary touch-hit">
-        {domain.pluralLabel}
-        <ArrowRight className="h-3 w-3" strokeWidth={1.5} aria-hidden />
-      </Link>
-      <dl className={`mt-2 grid gap-4 ${wide ? "grid-cols-2 min-[375px]:grid-cols-4" : "grid-cols-2"}`}>{children}</dl>
-    </section>
-  );
-}
+interface Section { id: string; title: string; description?: string; href?: string; content: ReactNode }
 
-/** A section of the front page: a rule, its title with "View all", then its content */
-function DashboardSection({ id, title, href, children }: { id: string; title: string; href?: string; children: ReactNode }) {
+function DashboardSection({ id, title, description, href, content }: Section) {
   return (
-    // Focus lands here after a jump from the rail; the heading names it.
-    // A jump lands its rule 24px under the top, below the phone's bar too: the
-    // page's scroll-padding-top already clears the bar (SLN-1070)
-    <section id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="mt-12 scroll-mt-6 border-t border-glass-border pt-8 outline-none">
+    <section id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="mt-8 scroll-mt-6 border-t border-glass-border pt-6 outline-none sm:mt-12 sm:pt-8">
       <SectionHeading
         id={`${id}-title`}
         title={title}
-        action={
-          href && (
-            <Link
-              href={href}
-              className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-fg-secondary transition-colors hover:text-fg-primary touch-hit"
-            >
-              View all
-              <ArrowRight className="h-3 w-3" strokeWidth={1.5} />
-            </Link>
-          )
-        }
+        description={description}
+        action={href && (
+          <Link href={href} aria-label={`View all · ${title}`}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-fg-secondary transition-colors hover:text-fg-primary touch-hit">
+            View all
+            <ArrowRight className="size-3" strokeWidth={1.5} aria-hidden />
+          </Link>
+        )}
       />
-      {children}
+      {content}
     </section>
   );
 }
 
-function workToCardProps(work: {
-  id: string;
-  slug: string | null;
-  title: string;
-  rating: number | null;
-  catalogueStatus: string;
-  acquisitionPriority: string;
-  isRare: boolean;
-  huntAssessedOn: string | null;
-  isPoison: boolean;
-  originalYear: number | null;
-  readingState?: string | null;
-  readingPercent?: number | null;
-  /** Every copy of the book (workCardExtras) */
-  copyCount: number;
-  workAuthors: Array<{ author: { name: string } }>;
-  editions: Array<{
-    id: string;
-    thumbnailS3Key: string | null;
-    coverS3Key?: string | null;
-    publicationYear: number | null;
-    language: string | null;
-    updatedAt: Date;
-    instances: Array<{ id: string }>;
-  }>;
-  media?: Array<{
-    s3Key: string;
-    thumbnailS3Key: string | null;
-    type: string;
-    isActive: boolean;
-    cropX: number;
-    cropY: number;
-    cropZoom: number;
-    brightness: number;
-    contrast: number;
-    createdAt: Date;
-    tone?: string | null;
-  }>;
-}) {
-  const edition = work.editions[0];
-  const author = work.workAuthors[0]?.author;
-  const instanceCount = work.copyCount;
-
-  // Prefer active poster from media table, fall back to edition cover
-  const activePoster = work.media?.find(
-    (m) => m.type === "poster" && m.isActive,
+async function readingSection(showHistory: boolean) {
+  const current = getOpenReadings().then((open) =>
+    [...open].sort((a, b) => Number(a.reading.status === "paused") - Number(b.reading.status === "paused")).slice(0, 3),
   );
-  const coverS3Key =
-    activePoster?.thumbnailS3Key ??
-    activePoster?.s3Key ??
-    edition?.thumbnailS3Key ??
-    edition?.coverS3Key;
-  // Versioned as the library's card is, so both share one cached image
-  const coverVersion = activePoster ? activePoster.createdAt : edition?.updatedAt;
-
-  return {
-    workId: work.id,
-    slug: work.slug ?? "",
-    title: work.title,
-    authorName: author?.name ?? "Unknown",
-    coverUrl: coverS3Key
-      ? mediaUrl(coverS3Key, { version: coverVersion })
-      : null,
-    coverCrop: activePoster
-      ? mediaCrop(activePoster)
-      : null,
-    coverTone: activePoster?.tone ?? null,
-    publicationYear: edition?.publicationYear ?? work.originalYear,
-    language: edition?.language,
-    instanceCount,
-    rating: work.rating,
-    catalogueStatus: work.catalogueStatus,
-    acquisitionPriority: work.acquisitionPriority,
-    isRare: work.isRare,
-    huntAssessedOn: work.huntAssessedOn,
-    isPoison: work.isPoison,
-    reading: cardReadingOf(work),
-  };
-}
-
-/**
- * Cards a shelf takes: two full rows at five columns (a 1440px window), and
- * full rows at two; at three or four columns the last row's spares are left
- * out (PhonePairGrid)
- */
-const SHELF = 10;
-
-/** The other collections: counts, newest records. Books come from getLibraryStats. */
-async function otherDomains() {
-  const kinds = DOMAIN_ORDER.filter(
-    (kind): kind is HomeKind => kind !== "book",
-  );
-  return Promise.all(
-    kinds.map(async (kind) => {
-      const [counts, recent] = await Promise.all([loadDomainCounts(kind), loadRecentTiles(kind, SHELF)]);
-      return { kind, counts, recent };
+  const today = readingToday();
+  const [reads, finished, estimates, goal] = await Promise.all([
+    current,
+    showHistory ? getRecentlyFinished(4) : [],
+    Promise.all([today, current]).then(([day, open]) => readingEstimates(open.map((o) => o.reading.id), day)),
+    Promise.all([today, readingDayStartHour()]).then(async ([serverToday, dayStartHour]) => {
+      const [progress] = await getGoalProgress(Number(serverToday.slice(0, 4)));
+      return progress ? { progress, serverToday, dayStartHour } : null;
     }),
-  );
+  ]);
+  return { tiles: reads.map((o) => tileItem(o, estimates[o.reading.id])), finished: finished.map(finishedItem), goal };
 }
 
-/** The header's Add; the empty catalogue's own state carries it instead */
-async function HeaderAdd() {
-  return (await catalogueIsEmpty()) ? null : <DomainAddLink kind="book" size="md" />;
-}
-
-async function DashboardContent() {
-  // Each read starts once what it needs is in, not when every read above is:
-  // two round trips in all, Statistics' own reads among them (SLN-795)
-  const statistics = statisticsReads();
-  const { library: statsRead, wantedIds, wanted } = libraryStatsReads({ shelf: SHELF });
-  const collectionsRead = getCollections({ limit: 4, offset: 0 });
-  // Books being read before paused ones; three at most
-  const currentRead = getOpenReadings().then((open) =>
-    [...open]
-      .sort((a, b) => Number(a.reading.status === "paused") - Number(b.reading.status === "paused"))
-      .slice(0, 3),
-  );
-  // Read beside the rest, not before it: the page's reads stay two round trips
-  const [empty, library, wantedWorks, others, collections, currentReads, finishedReads, digital, covers, authorCovers, personRoles, estimates, goal] =
-    await Promise.all([
-      catalogueIsEmpty(),
-      statsRead,
-      wanted,
-      otherDomains(),
-      collectionsRead,
-      currentRead,
-      getRecentlyFinished(4),
-      // The wanted shelf's from its ids, so this need not wait for its cards
-      Promise.all([statsRead, wantedIds]).then(([s, ids]) => catalogueAvailability([...s.recentWorks.map((work) => work.id), ...s.topRatedWorks.map((work) => work.id), ...ids])),
-      collectionsRead.then((shelf) => getCollectionCoverPreviews(shelf.map((collection) => collection.id))),
-      // Recent authors with no portrait show some of their book covers
-      statsRead.then((s) => getAuthorCoverPreviews(s.recentAuthors.filter((a) => !a.photoS3Key).map((a) => a.id))),
-      // Every card's roles, in one query
-      statsRead.then((s) => getPersonRoles(s.recentAuthors.map((a) => a.id))),
-      // Time left and the finish date of the reading tiles (SLN-451)
-      Promise.all([readingToday(), currentRead]).then(([today, reads]) => readingEstimates(reads.map((o) => o.reading.id), today)),
-      // This year's first goal, for one line under the tiles (SLN-455)
-      Promise.all([readingToday(), readingDayStartHour()]).then(async ([today, dayStartHour]) => {
-        const [progress] = await getGoalProgress(Number(today.slice(0, 4)));
-        return progress ? { progress, serverToday: today, dayStartHour } : null;
-      }),
-    ]);
-  if (empty) return <EmptyCatalogue />;
-  const stats = { ...library, wantedWorks };
-  // Newest first across the open collections
-  const recent = [
-    ...stats.recentWorks.map((work) => ({
-      key: work.id,
-      createdAt: work.createdAt,
-      book: true,
-      card: <BookCard key={work.id} {...workToCardProps(work)} ebook={digital.get(work.id)?.read ?? null} readerReturnTo="/" />,
-    })),
-    ...others.flatMap(({ kind, recent: tiles }) =>
-      tiles.map((tile) => ({
-        key: tile.id,
-        createdAt: tile.createdAt,
-        book: false,
-        card: <DomainTileCard key={tile.id} kind={kind} tile={tile} />,
-      })),
-    ),
-  ]
-    // The library's own order: newest first, then by id (SLN-1070)
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .slice(0, SHELF);
-  // View all is the library's newest books, so it is offered while every card is a book
-  const recentBooksOnly = recent.every((item) => item.book);
-  const book = (work: Parameters<typeof workToCardProps>[0]) => (
-    <BookCard key={work.id} {...workToCardProps(work)} ebook={digital.get(work.id)?.read ?? null} readerReturnTo="/" />
-  );
-
-  // The front page's order. A section with nothing to show is left out, and
-  // the rail lists only the sections the page draws
-  const sections: { id: string; title: string; href?: string; content: ReactNode }[] = [];
-  if (currentReads.length > 0 || finishedReads.length > 0 || goal) {
-    sections.push({
-      id: "reading",
-      title: "Reading",
-      href: "/reading",
-      content: <DashboardReading tiles={currentReads.map((o) => tileItem(o, estimates[o.reading.id]))} finished={finishedReads.map(finishedItem)} goal={goal} />,
-    });
-  }
-  if (recent.length > 0) {
-    sections.push({
-      id: "recent",
-      title: "Recent additions",
-      href: recentBooksOnly ? "/library?sort=recent" : undefined,
-      content: <PhonePairGrid>{recent.map((item) => item.card)}</PhonePairGrid>,
-    });
-  }
-  // The numbers, between what is new and what is curated (SLN-742); the body loads on its own
-  sections.push({ id: "statistics", title: "Statistics", href: "/statistics", content: <DashboardStatistics reads={statistics} /> });
-  if (collections.length > 0) {
-    sections.push({
-      id: "collections",
-      title: "Collections",
-      href: "/collections",
-      content: (
-        <PhonePairGrid>
-          {collections.map((collection) => (
-            <CollectionCard
-              key={collection.id}
-              collection={{ ...collection, ...collectionCounts(collection) }}
-              covers={covers
-                .filter((preview) => preview.collectionId === collection.id)
-                .map((preview) => preview.s3Key)}
-              icon={collectionCardIcon(collection.icon)}
-            />
-          ))}
-        </PhonePairGrid>
-      ),
-    });
-  }
-  if (stats.topRatedWorks.length > 0) {
-    sections.push({
-      id: "highest-rated",
-      title: "Highest rated",
-      href: "/library?sort=rating",
-      content: <PhonePairGrid>{stats.topRatedWorks.map(book)}</PhonePairGrid>,
-    });
-  }
-  if (stats.wantedWorks.length > 0) {
-    sections.push({
-      id: "wanted",
-      title: "Wanted",
-      href: "/library?status=wanted,shortlisted",
-      content: <PhonePairGrid>{stats.wantedWorks.map(book)}</PhonePairGrid>,
-    });
-  }
-  if (stats.recentAuthors.length > 0) {
-    sections.push({
-      id: "people",
-      title: "Recent people",
-      // People by their latest book, as the shelf is (SLN-1070)
-      href: "/people?sort=latestBook",
-      content: (
-        <RecentPeopleGrid
-          people={stats.recentAuthors}
-          covers={Object.fromEntries(stats.recentAuthors.filter((a) => authorCovers[a.id]?.length).map((a) => [a.id, authorCovers[a.id]]))}
-          roles={personRoles}
+async function collectionShelf() {
+  const collections = await getCollections({ limit: 4, offset: 0 });
+  if (!collections.length) return null;
+  const covers = await getCollectionCoverPreviews(collections.map((c) => c.id));
+  return (
+    <PhonePairGrid>
+      {collections.map((collection) => (
+        <CollectionCard
+          key={collection.id}
+          collection={{ ...collection, countLine: collection.countLine ?? "No items" }}
+          covers={covers.filter((preview) => preview.collectionId === collection.id).map((preview) => preview.s3Key)}
+          icon={collectionCardIcon(collection.icon)}
         />
-      ),
-    });
-  }
+      ))}
+    </PhonePairGrid>
+  );
+}
 
+async function DashboardContent({ scope }: Scope) {
+  const books = scope === "book" ? bookStatisticsReads() : null;
+  const [empty, rows, numbers, cards, people, reading, collections] = await Promise.all([
+    catalogueIsEmpty(),
+    dashboardIndex(),
+    dashboardNumbers(scope),
+    dashboardCards(scope),
+    recentPeople(scope, 6),
+    !scope || scope === "book" ? readingSection(scope === "book") : null,
+    !scope ? collectionShelf() : null,
+  ]);
+  if (empty) return <EmptyCatalogue />;
+  const home = scope && WORK_DOMAINS[scope].basePath;
+  const hasReading = reading && (reading.tiles.length || reading.goal || reading.finished.length);
+  const hasWatching = cards.watching.length > 0;
+  const sections: Section[] = [
+    {
+      id: scope === "show" ? "watching" : "reading",
+      title: scope === "book" ? "Reading" : scope === "show" ? "Continue watching" : "In progress",
+      href: hasWatching && hasReading ? undefined : hasWatching ? "/shows" : "/reading",
+      content: hasWatching || hasReading ? (
+        <DashboardReading
+          tiles={reading?.tiles ?? []}
+          finished={reading?.finished ?? []}
+          goal={reading?.goal}
+          watching={cards.watching}
+          returnTo={scope === "book" ? "/?kind=book" : "/"}
+        />
+      ) : null,
+    },
+    {
+      id: "recent", title: "Recent additions", content: cards.recent,
+      href: home && (scope === "show" ? "/shows?view=library" : `${home}?sort=recent&order=desc`),
+    },
+    {
+      id: "statistics", title: "Statistics",
+      description: numbers.bookRecords
+        ? `${countLabel(numbers.bookRecords.editions, "edition")} · ${countLabel(numbers.bookRecords.copies, "copy", "copies")} on record`
+        : undefined,
+      content: <DashboardStatistics numbers={numbers} />,
+    },
+    {
+      id: "highest-rated", title: "Highest rated", content: cards.rated,
+      href: home && `${home}?${scope === "show" ? "view=library&" : ""}sort=rating&order=desc`,
+    },
+    { id: "collections", title: "Collections", href: "/collections", content: collections },
+    {
+      id: "people", title: "Recent people",
+      href: `/people?sort=recent${scope ? "&collection=" + scope : ""}`,
+      content: people.length ? <RecentPeopleGrid people={people} /> : null,
+    },
+    { id: "watchlist", title: "Show watchlist", href: "/shows?view=watchlist", content: cards.planned },
+    { id: "wanted", title: "Wanted books", href: "/library?status=wanted,shortlisted", content: cards.wanted },
+    { id: "shelves", title: "Books on your shelves", href: "/statistics", content: books && <BookStatistics reads={books} /> },
+  ].filter((section) => section.content);
   return (
     <>
-      <LibraryIndex
-        books={stats}
-        others={Object.fromEntries(others.map(({ kind, counts }) => [kind, counts]))}
-      />
-      {sections.map(({ id, title, href, content }) => (
-        <DashboardSection key={id} id={id} title={title} href={href}>
-          {content}
-        </DashboardSection>
-      ))}
-      <SectionRail label="Dashboard sections" sections={sections.map(({ id, title }) => ({ id, label: title }))} />
+      <LibraryIndex rows={rows} scope={scope} />
+      {numbers.total === 0 ? <EmptyCatalogue scope={scope} /> : (
+        <>
+          {sections.map((section) => <DashboardSection key={section.id} {...section} />)}
+          <SectionRail label="Dashboard sections" sections={sections.map(({ id, title }) => ({ id, label: title }))} />
+        </>
+      )}
     </>
   );
 }
 
-export default function DashboardPage() {
+async function HeaderActions({ scope }: Scope) {
+  return (await catalogueIsEmpty()) ? null : <DashboardActions scope={scope} />;
+}
+
+export default async function DashboardPage({ searchParams }: {
+  searchParams: Promise<{ kind?: string | string[] }>;
+}) {
+  const { kind } = await searchParams;
+  const scope = isWorkKind(kind) ? kind : undefined;
   return (
     <>
       <PageHeader
         title="Dashboard"
         description={<Dateline initial={formatDateline(new Date(), appTimeZone())} />}
         actions={
-          // No Import: importing books is not built yet (SLN-832)
-          <Suspense fallback={<DomainAddLink kind="book" size="md" />}>
-            <HeaderAdd />
+          <Suspense fallback={<SkeletonBlock className="h-8 w-48 pointer-coarse:h-11" />}>
+            <HeaderActions scope={scope} />
           </Suspense>
         }
       />
-      <Suspense
-        fallback={
-          // The index with its figures held; the sections arrive with it
-          <div role="status" aria-label="Loading the dashboard">
-            <LibraryIndex />
-          </div>
-        }
-      >
-        <DashboardContent />
+      <Suspense key={scope ?? "all"} fallback={
+        <div role="status" aria-label="Loading the dashboard">
+          <LibraryIndex scope={scope} />
+        </div>
+      }>
+        <DashboardContent scope={scope} />
       </Suspense>
     </>
   );

@@ -245,8 +245,12 @@ export function DropdownMenu({
   return (
     <DropdownMenuContext.Provider value={{ close: closeAfterAction, showIcon }}>
       <div ref={containerRef} className="relative inline-flex" onBlur={() => {
+        // WebKit blurs a previously focused trigger on pointer down. A blur
+        // from the closed state must not dismiss the menu the click opens.
+        const panel = menuRef.current;
+        if (!panel) return;
         requestAnimationFrame(() => {
-          if (!containerRef.current?.contains(document.activeElement)) setOpen(false);
+          if (panel === menuRef.current && !containerRef.current?.contains(document.activeElement)) setOpen(false);
         });
       }}>
         {/* Trigger */}

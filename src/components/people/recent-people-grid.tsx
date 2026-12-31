@@ -1,85 +1,54 @@
-"use client";
-
-import Link from "next/link";
-import { CardHeading } from "@/components/shared/card-heading";
-import { FadeImage } from "@/components/shared/fade-image";
-import { CoverFan, Monogram } from "@/components/shared/no-photo";
-import { PersonRoles } from "@/components/people/person-roles";
-import { coverToneStyle } from "@/lib/utils/media-style";
-import { lifeDates } from "@/lib/utils/format";
-import type { PersonRole } from "@/lib/catalogue/person-roles";
-import { mediaUrl } from "@/lib/s3/media-url";
+import { AuthorCard } from "@/components/authors/author-card";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
+import { getAuthors, getAuthorCoverPreviews, getPersonRoles, getPersonWorkCountsByKind } from "@/lib/actions/authors";
+import type { WorkKind } from "@/lib/catalogue/kinds";
+import { showPortraits } from "@/lib/shows/people";
+import { mediaCrop } from "@/lib/utils/media-style";
+import { countryDisplayName } from "@/lib/utils/labels";
+import { mediaUrl } from "@/lib/s3/media-url";
 
-/**
- * The dashboard's recent people (moved from `src/app/page.tsx`, SLN-448): a
- * client component, so the page sends each card's few fields once instead of
- * its whole element tree. That keeps "/" within its 300 KB budget with the
- * reading tiles above it.
- */
-export function RecentPeopleGrid({
-  people,
-  covers,
-  roles,
-}: {
-  people: {
-    id: string;
-    slug: string | null;
-    name: string;
-    photoS3Key: string | null;
-    photoTone: string | null;
-    nationality: string | null;
-    birthYear: number | null;
-    deathYear: number | null;
-    birthYearIsApproximate: boolean | null;
-    deathYearIsApproximate: boolean | null;
-    worksCount: number;
-  }[];
-  covers: Record<string, string[]>;
-  roles: Record<string, PersonRole[]>;
-}) {
+/** Use the directory's ordering, artwork, role badges and per-medium counts. */
+export async function recentPeople(scope: WorkKind | undefined, limit: number) {
+  const people = await getAuthors({
+    sort: "recent", limit, includeBiography: false,
+    filters: scope ? { collections: [scope] } : undefined,
+  });
+  if (!people.length) return [];
+  const ids = people.map((p) => p.id);
+  const cards = people.map((p) => {
+    const poster = p.media.find((m) => m.type === "poster" && m.isActive);
+    const key = poster?.thumbnailS3Key ?? poster?.s3Key ?? p.photoS3Key;
+    return {
+      id: p.id, slug: p.slug ?? p.id, name: p.name,
+      firstName: p.firstName, lastName: p.lastName,
+      nationality: countryDisplayName(p.country),
+      birthYear: p.birthYear, deathYear: p.deathYear,
+      birthYearIsApproximate: p.birthYearIsApproximate,
+      deathYearIsApproximate: p.deathYearIsApproximate,
+      isFavourite: p.isFavourite,
+      photoUrl: key ? mediaUrl(key) : null,
+      posterCrop: poster ? mediaCrop(poster) : null,
+      photoTone: poster?.tone ?? null,
+    };
+  });
+  const missing = cards.filter((p) => !p.photoUrl).map((p) => p.id);
+  const [portraits, covers, roles, counts] = await Promise.all([
+    showPortraits(missing), getAuthorCoverPreviews(missing), getPersonRoles(ids), getPersonWorkCountsByKind(ids),
+  ]);
+  return cards.map((p) => ({
+    ...p,
+    photoUrl: p.photoUrl || portraits.get(p.id) || null,
+    coverPreviews: covers[p.id] ?? [],
+    roles: roles[p.id] ?? [],
+    workCounts: counts[p.id] ?? {},
+    preferKind: scope,
+  }));
+}
+
+export function RecentPeopleGrid({ people }: { people: Awaited<ReturnType<typeof recentPeople>> }) {
   return (
     <PhonePairGrid>
-      {people.map((author) => (
-        <Link
-          key={author.id}
-          href={`/people/${author.slug ?? ""}`}
-          className="catalogue-card group rounded-sm border border-glass-border bg-bg-secondary card-interactive"
-        >
-          {/* While the photo loads, the frame shows its main color */}
-          <div
-            className="card-cover"
-            style={coverToneStyle(author.photoTone)}
-          >
-            {author.photoS3Key ? (
-              <FadeImage
-                src={mediaUrl(author.photoS3Key)}
-                alt={author.name}
-                loading="lazy"
-                decoding="async"
-                fallback={<CoverFan covers={covers[author.id] ?? []} fallback={<Monogram name={author.name} />} />}
-                className="absolute inset-0 h-full w-full object-cover group-hover:scale-[1.02]"
-              />
-            ) : (
-              <CoverFan covers={covers[author.id] ?? []} fallback={<Monogram name={author.name} />} />
-            )}
-          </div>
-          <div className="card-body">
-            {/* The author card's layout: two name lines, one
-                nationality line, then years and the book count */}
-            <CardHeading title={author.name} subtitle={author.nationality} />
-            <PersonRoles roles={roles[author.id]} className="mt-1" />
-            <div className="mt-2.5 flex min-h-5 flex-wrap items-center gap-2 font-mono text-micro text-fg-secondary">
-              {lifeDates(author) && <span>{lifeDates(author)}</span>}
-              {author.worksCount > 0 && (
-                <span className="ml-auto shrink-0">
-                  {author.worksCount} {author.worksCount === 1 ? "book" : "books"}
-                </span>
-              )}
-            </div>
-          </div>
-        </Link>
-      ))}
+      {people.map((person) => <AuthorCard key={person.id} {...person} />)}
     </PhonePairGrid>
   );
 }

@@ -157,9 +157,13 @@ describe("the table's reading columns", () => {
 
 describe("every card mapper passes the reading", () => {
   const root = path.resolve(__dirname, "../../..");
+  it("uses the shared reading-aware book mapper in dashboard shelves", () => {
+    const shelf = readFileSync(path.join(root, "src/components/dashboard/shelves.tsx"), "utf8");
+    expect(shelf).toContain("loadRelatedBooks(");
+    expect(shelf).toContain("<RelatedBookCard ");
+  });
   it.each([
     "src/app/(catalogue)/library/(list)/page.tsx",
-    "src/app/(catalogue)/page.tsx",
     "src/components/books/work-carousel.tsx",
     "src/app/(catalogue)/people/[slug]/page.tsx",
     "src/app/(catalogue)/recommenders/[id]/page.tsx",

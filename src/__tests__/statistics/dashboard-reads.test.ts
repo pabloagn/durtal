@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "fs";
 import path from "path";
 
@@ -13,19 +15,35 @@ vi.mock("@/lib/statistics/library", () => ({
   },
 }));
 
-import { statisticsReads } from "@/components/statistics/dashboard-statistics";
+import { DashboardStatistics, bookStatisticsReads } from "@/components/statistics/dashboard-statistics";
 
 describe("the dashboard's Statistics reads", () => {
-  it("start at once, as one read with the busiest year in it", () => {
-    statisticsReads();
+  it("leaves an unrated selection unscored and omits a chart with no recent activity", () => {
+    const html = renderToStaticMarkup(createElement(DashboardStatistics, {
+      numbers: {
+        total: 3, rated: 0, favourites: 1, average: null,
+        additions: [{ month: "2026-11", count: 0 }, { month: "2026-12", count: 0 }],
+      },
+    }));
+    expect(html).toContain("No ratings yet");
+    expect(html).toContain("Favourites");
+    expect(html).not.toContain("0 / 5");
+    expect(html).not.toContain("Monthly additions");
+  });
+
+  it("fetch book details together, including the busiest year", () => {
+    bookStatisticsReads();
     expect(calls).toEqual([{ parts: ["numbers", "written", "breakdown", "busiest"], options: { busiest: 1 } }]);
   });
 
-  it("start before the dashboard waits on anything", () => {
+  it("start together and keep book-specific charts on the Books selection", () => {
     const source = readFileSync(path.resolve(__dirname, "../../app/(catalogue)/page.tsx"), "utf8");
     const content = source.slice(source.indexOf("async function DashboardContent"));
-    expect(content.indexOf("statisticsReads()")).toBeGreaterThan(-1);
-    expect(content.indexOf("statisticsReads()")).toBeLessThan(content.indexOf("await"));
-    expect(content).toContain("<DashboardStatistics reads={statistics} />");
+    expect(content.indexOf("bookStatisticsReads()")).toBeGreaterThan(-1);
+    expect(content.indexOf("bookStatisticsReads()")).toBeLessThan(content.indexOf("await"));
+    expect(content).toContain('scope === "book" ? bookStatisticsReads() : null');
+    expect(content).toContain("dashboardNumbers(scope)");
+    expect(content).toContain("<DashboardStatistics numbers={numbers} />");
+    expect(content).toContain("<BookStatistics reads={books} />");
   });
 });

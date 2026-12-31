@@ -1,4 +1,9 @@
 import { Suspense } from "react";
+import { BarChart } from "@/components/reading/charts/bar-chart";
+import { MONTHS, MONTHS_SHORT, n } from "@/lib/reading/charts";
+import { countLabel } from "@/lib/utils/format";
+import { formatAverageRating } from "@/lib/utils/rating";
+import type { DashboardNumbers } from "@/lib/catalogue/dashboard";
 import { SkeletonBlock } from "@/components/shared/skeleton";
 import { NumberTiles } from "@/components/reading/stats-parts";
 import { WrittenChart } from "./written-chart";
@@ -8,28 +13,50 @@ import { NoOwnedBooks } from "./no-owned-books";
 import { compactYearCounts, percentOf } from "@/lib/statistics/charts";
 import { libraryStatistics } from "@/lib/statistics/library";
 
-/*
- * The body of the dashboard's Statistics section (SLN-742): four numbers the
- * dashboard does not show elsewhere, the year with the most books as its
- * covers, and when the books were written. The
- * dashboard draws the section around it (its rule, the "Statistics" heading
- * and View all, to /statistics). It loads in its own Suspense boundary, so
- * the rest of the dashboard never waits for it, and its reads start with the
- * dashboard's first ones (`statisticsReads`), not once the sections above it
- * are in (SLN-795).
- */
+/** Counts describe the active selection. Missing ratings never count as zero. */
+export function DashboardStatistics({ numbers }: { numbers: DashboardNumbers }) {
+  const bars = numbers.additions.map(({ month, count }) => {
+    const [year, index] = month.split("-").map(Number);
+    return {
+      label: MONTHS_SHORT[index - 1],
+      value: count,
+      text: MONTHS[index - 1] + " " + year + " · " + countLabel(count, "addition"),
+    };
+  });
+  return (
+    <div className="@container space-y-6 [&>dl]:grid-cols-2 [&>dl]:gap-2 @min-[44rem]:[&>dl]:grid-cols-4 @min-[44rem]:[&>dl]:gap-4 [&>dl>div]:p-3 @min-[30rem]:[&>dl>div]:p-4" data-dashboard-statistics="">
+      <NumberTiles tiles={[
+        { label: "Catalogued", value: n(numbers.total) },
+        { label: "Favourites", value: n(numbers.favourites) },
+        { label: "Rated", value: n(numbers.rated) },
+        numbers.average === null
+          ? { label: "My average", value: "—", spoken: "No ratings yet" }
+          : { label: "My average", value: formatAverageRating(numbers.average) + " / 5" },
+      ]} />
+      {bars.some((bar) => bar.value > 0) && (
+        <BarChart
+          label="Additions in the last six months"
+          title="Monthly additions"
+          brief={countLabel(bars.reduce((sum, bar) => sum + bar.value, 0), "addition") + " over six months"}
+          bars={bars}
+          columns={["Month", "Added"]}
+        />
+      )}
+    </div>
+  );
+}
 
 const CHART_HEIGHT = 140;
 
 /** The section's reads, started at once: one statement, the busiest year's covers with the rest (SLN-1315) */
-export function statisticsReads() {
+export function bookStatisticsReads() {
   const reads = libraryStatistics(["numbers", "written", "breakdown", "busiest"], { busiest: 1 });
   // Read by the section once it draws; a dashboard that fails before that leaves no unhandled rejection
   reads.catch(() => {});
   return reads;
 }
 
-type StatisticsReads = ReturnType<typeof statisticsReads>;
+type StatisticsReads = ReturnType<typeof bookStatisticsReads>;
 
 async function Content({ reads }: { reads: StatisticsReads }) {
   const {
@@ -40,7 +67,7 @@ async function Content({ reads }: { reads: StatisticsReads }) {
   } = await reads;
   if (numbers.books === 0) return <NoOwnedBooks heading="h3" />;
   return (
-    <div className="space-y-6" data-dashboard-statistics="">
+    <div className="space-y-6" data-book-statistics="">
       <NumberTiles
         tiles={[
           // Away from /statistics, the pages say whose they are
@@ -78,7 +105,7 @@ function Pending() {
   );
 }
 
-export function DashboardStatistics({ reads }: { reads: StatisticsReads }) {
+export function BookStatistics({ reads }: { reads: StatisticsReads }) {
   return (
     <Suspense fallback={<Pending />}>
       <Content reads={reads} />

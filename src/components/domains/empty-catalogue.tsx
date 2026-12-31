@@ -1,41 +1,22 @@
-import Link from "next/link";
-import { LibraryBig } from "lucide-react";
+import { Layers } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DomainAddLink } from "@/components/domains/domain-add-link";
 import { DOMAIN_ORDER, WORK_DOMAINS } from "@/lib/catalogue/domains";
-import type { HomeKind } from "@/lib/catalogue/domain-homes";
+import type { WorkKind } from "@/lib/catalogue/kinds";
+import { DOMAIN_ICONS } from "@/components/shortcuts/section-icons";
 
-/** "a film, a perfume or a painting", each a link to add one */
-function OtherKindLinks({ kinds }: { kinds: HomeKind[] }) {
-  return kinds.map((kind, index) => (
-    <span key={kind}>
-      {index === 0 ? "" : index === kinds.length - 1 ? " or " : ", "}a{" "}
-      <Link href={`${WORK_DOMAINS[kind].basePath}/new`} className="underline underline-offset-2 transition-colors hover:text-fg-primary touch-hit">
-        {WORK_DOMAINS[kind].label.toLowerCase()}
-      </Link>
-    </span>
-  ));
-}
-
-/**
- * Before the first record, one state in place of an index of zeros: what
- * the library is for, Add book, and quiet links to the other collections
- * (SLN-1184)
- */
-export function EmptyCatalogue() {
-  const kinds = DOMAIN_ORDER.filter((kind): kind is HomeKind => kind !== "book");
+export function EmptyCatalogue({ scope }: { scope?: WorkKind }) {
   return (
     <EmptyState
-      icon={LibraryBig}
+      icon={scope ? DOMAIN_ICONS[scope] : Layers}
       heading="h2"
-      title="Nothing catalogued yet"
-      description="Durtal keeps one record of every book you own, read or want, with its editions and copies. What you read, what comes in and the numbers gather here from the first book."
+      title={scope ? `No ${WORK_DOMAINS[scope].pluralLabel.toLowerCase()} yet` : "Nothing catalogued yet"}
+      description={scope ? undefined : "Start with something you love. Your latest additions, ratings and favourites will appear here."}
       action={
-        <div className="flex flex-col items-center gap-4">
-          <DomainAddLink kind="book" />
-          <p className="text-center text-sm text-fg-secondary">
-            Or add <OtherKindLinks kinds={kinds} />.
-          </p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {(scope ? [scope] : DOMAIN_ORDER).map((kind) => (
+            <DomainAddLink key={kind} kind={kind} size="md" />
+          ))}
         </div>
       }
     />

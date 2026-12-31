@@ -46,6 +46,9 @@ vi.mock("@/lib/s3/cleanup", async (importOriginal) => ({
 }));
 
 import { catalogueIsEmpty, loadDomainCounts, loadRecentTiles } from "@/lib/catalogue/domain-homes";
+import { dashboardIndex, dashboardNumbers, dashboardShelves } from "@/lib/catalogue/dashboard";
+import { dashboardShows } from "@/lib/shows/dashboard";
+import { initial } from "@/lib/shows/tracking";
 import { createPerfume } from "@/lib/actions/perfumes";
 import { createFilm } from "@/lib/actions/films";
 import { createPainting } from "@/lib/actions/paintings";
@@ -186,5 +189,61 @@ describe.skipIf(!url)("collection homes and dashboard counts", () => {
     const [newest] = await loadRecentTiles("film", 1);
     expect(newest).toMatchObject({ title: "The Thing", creators: "John Carpenter", date: "1982" });
     expect(newest.createdAt).toBeInstanceOf(Date);
+  });
+
+  it("ranks all five kinds together, scopes the same figures and respects the active viewing cycle", async () => {
+    await catalogue();
+    await c`update works set created_at = '2026-10-15T12:00:00Z',
+      rating = case title when 'The Thing' then 4 when 'No 19' then 3.5 when 'Doctor Faustus' then 3 end,
+      is_favourite = title = 'The Scream'`;
+    const [tv] = await c`insert into works(title,slug,kind,original_language,rating,created_at)
+      values ('Industry','tmdb-90812','show',null,5,'2026-12-10T12:00:00Z') returning id`;
+    const viewer = initial(tv.id, "rewatching");
+    viewer.log.events = [{ id: "old", episodeId: "a", watchedOn: null }];
+    const data = {
+      id: 90812, ended: false,
+      episodes: [
+        { id: "extra", season: 0, number: 1, airDate: "2023-12-01" },
+        { id: "a", season: 1, number: 1, airDate: "2024-01-01" },
+        { id: "b", season: 1, number: 2, airDate: "2030-01-01" },
+      ],
+    };
+    await c`insert into show_details(work_id,tmdb_id,data,personal) values
+      (${tv.id},90812,${JSON.stringify(data)},${JSON.stringify(viewer)})`;
+    const today = "2026-12-31";
+    expect(await dashboardIndex()).toEqual(expect.arrayContaining([
+      { kind: "book", records: 1, creators: 1 },
+      { kind: "perfume", records: 2, creators: 1 },
+      { kind: "film", records: 2, creators: 1 },
+      { kind: "painting", records: 2, creators: 1 },
+      { kind: "show", records: 1, creators: 0 },
+    ]));
+    const all = await dashboardNumbers(undefined, today);
+    expect(all).toMatchObject({ total: 8, favourites: 1, rated: 4, average: 3.875 });
+    expect(all.additions.map(({ count }) => count)).toEqual([0, 0, 0, 7, 0, 1]);
+    expect(all.bookRecords).toBeUndefined();
+    expect((await dashboardNumbers("book", today)).bookRecords).toEqual({ editions: 0, copies: 0 });
+    expect(await dashboardNumbers("painting", today)).toMatchObject({
+      total: 2, favourites: 1, rated: 0, average: null,
+    });
+    const { recent, rated } = await dashboardShelves(undefined, 3);
+    expect(recent).toHaveLength(3);
+    expect(recent[0].id).toBe(tv.id);
+    expect(rated.map(({ kind }) => kind)).toEqual(["show", "film", "perfume"]);
+    const films = await dashboardShelves("film", 6);
+    expect(films.recent.map(({ kind }) => kind)).toEqual(["film", "film"]);
+    expect(films.rated).toHaveLength(1);
+    expect(await dashboardShows(6, today)).toMatchObject({
+      watching: [{ id: tv.id, next: { id: "a" }, count: 0, aired: 1, rewatching: true }],
+      planned: [],
+    });
+
+    await c`update show_details set personal = ${JSON.stringify(initial(tv.id))} where work_id = ${tv.id}`;
+    expect(await dashboardShows(6, today)).toEqual({ watching: [], planned: [{ id: tv.id, kind: "show" }] });
+    await c`update show_details set archived = true where work_id = ${tv.id}`;
+    expect(await dashboardShows(6, today)).toEqual({ watching: [], planned: [] });
+    expect(await dashboardShelves("show", 6)).toEqual({ recent: [], rated: [] });
+    expect((await dashboardIndex()).some(({ kind }) => kind === "show")).toBe(false);
+    expect(await dashboardNumbers(undefined, today)).toMatchObject({ total: 7, rated: 3, average: 3.5 });
   });
 });

@@ -80,7 +80,8 @@ describe("cover fallbacks", () => {
   it("drop a failed cover from a fan, and show the initials or letter when none is left", () => {
     expect(renderToStaticMarkup(createElement(CoverFan, { covers: [], fallback: createElement(Monogram, { name: "Rachilde" }) }))).toContain(">R</span>");
     expect(source("components/shared/cover-fan.tsx")).toContain("onError={() => setFailed(");
-    for (const file of ["components/authors/author-card.tsx", "components/people/recent-people-grid.tsx", "app/(catalogue)/people/authors-shell.tsx"]) {
+    expect(source("components/people/recent-people-grid.tsx")).toContain("<AuthorCard ");
+    for (const file of ["components/authors/author-card.tsx", "app/(catalogue)/people/authors-shell.tsx"]) {
       expect(source(file), file).toMatch(/<CoverFan covers=\{[^}]+\} fallback=\{<Monogram name=/);
     }
     expect(source("components/collections/collections-view.tsx")).toMatch(/<CoverFan covers=\{.*\} fallback=\{<span className=\{`absolute inset-0 \$\{COVER_BLANK\}`\}><CoverLetter/);

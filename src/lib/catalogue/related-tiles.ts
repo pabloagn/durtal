@@ -33,7 +33,7 @@ export async function loadRelatedTiles(
     date: CatalogueDate | null;
   }>(
     await db.execute(sql`
-    select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating,
+    select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating::float8 as rating,
       coalesce(h.names,c.names) as creators,
       coalesce(tv.personal->>'poster',tv.data->>'poster') as "showPoster", w.original_year as "showYear",
       tv.personal->'posterFrame' as "showFrame",

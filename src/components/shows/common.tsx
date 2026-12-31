@@ -1,5 +1,6 @@
 "use client";
 
+import { code } from "@/lib/shows/episode-code";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, Check, Plus, RotateCcw } from "lucide-react";
@@ -29,14 +30,7 @@ import { useShows } from "./provider";
 
 export { statusLabels as labels } from "@/lib/shows/library-filters";
 export const showHref = (hit: Pick<Hit, "id">) => "/shows/tmdb-" + hit.id;
-export function code(e: ShowEpisode) {
-  return (
-    (e.season === 0
-      ? "Special "
-      : "S" + String(e.season).padStart(2, "0") + " · E") +
-    String(e.number).padStart(2, "0")
-  );
-}
+export { code } from "@/lib/shows/episode-code";
 export const displayDate = (date: string | null) =>
   date ? formatMarkDate(date) : "Date unknown";
 export { currentEvents } from "@/lib/shows/progress";
