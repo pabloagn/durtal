@@ -3,13 +3,15 @@ import { sql, type SQL } from "drizzle-orm";
 import { authors } from "@/lib/db/schema";
 import type { WorkKind } from "./kinds";
 
-/** Keep manually assigned domains. A TMDB link may outlive its last active credit. */
+/** Keep manually assigned domains. A TMDB link may outlive its last active credit.
+ * Independent sets let Postgres build each lookup once for the whole directory.
+ * show_people.person_id is NOT NULL, so NOT IN can't discard an unrelated person. */
 export const visiblePersonDomain = sql`(pd.kind <> 'show'
-  or not exists (select 1 from show_people sp where sp.person_id = pd.person_id)
-  or exists (select 1 from catalogue_identifiers ci where ci.person_id=pd.person_id
-    and ci.entity_kind='person' and ci.provider='tmdb')
-  or exists (select 1 from work_credits wc join show_details sd on sd.work_id = wc.work_id
-    where wc.person_id = pd.person_id and not sd.archived))`;
+  or pd.person_id not in (select person_id from show_people)
+  or pd.person_id in (select ci.person_id from catalogue_identifiers ci
+    where ci.entity_kind='person' and ci.provider='tmdb' and ci.person_id is not null)
+  or pd.person_id in (select wc.person_id from work_credits wc join show_details sd on sd.work_id = wc.work_id
+    where not sd.archived and wc.person_id is not null))`;
 
 export function personDomainCondition(kind: WorkKind) {
   return sql`exists (select 1 from person_domains pd where pd.person_id = ${authors.id} and pd.kind = ${kind} ${kind === "show" ? sql`and ${visiblePersonDomain}` : sql``})`;

@@ -16,6 +16,7 @@ import { slugify } from "@/lib/utils/slugify";
 import { todayLocal } from "@/lib/utils/date";
 import { creditStatements, withPeople } from "./people";
 import { fetchShow } from "./provider";
+import { rowSnapshot } from "./row-snapshot";
 import {
   change,
   checkHistory,
@@ -174,39 +175,24 @@ export async function library(
   };
 }
 
-type Summary = { version: string; show: Show };
-let last: { today: string; rows: Map<string, Summary> } | undefined;
+const summaries = rowSnapshot<Show>(500);
 
 /** Only cache summaries. A detail's linked portraits must always be current.
  * Keep the reference captured for this request, even if another tab saves
  * while the query is running. The DB decides which snapshots can be reused. */
 export async function librarySummary(today = todayLocal()) {
-  const prior = last?.today === today ? last.rows : undefined;
-  const known = prior?.size
-    ? JSON.stringify(Object.fromEntries(Array.from(prior, ([id, row]) => [id, row.version])))
-    : undefined;
+  const snapshot = summaries(today);
   const [rows, lists] = await readTogether((d) =>
-    [selectShows(d, undefined, known), selectLists(d)] as const,
+    [selectShows(d, undefined, snapshot.versions), selectLists(d)] as const,
   );
   const versions = createHash("sha256").update(JSON.stringify(["shows-v1", today, lists]));
-  const saved = new Map<string, Summary>();
   const shows = rows.map((row) => {
     const { workId, rowVersion, tags, collectionIds } = row;
     versions.update(JSON.stringify([workId, rowVersion, tags, collectionIds]));
-    const hit = prior?.get(workId);
-    let show: Show;
-    if (row.data == null) {
-      if (!hit || hit.version !== rowVersion) throw Error("Missing show summary");
-      show = { ...hit.show, tags, collectionIds };
-    } else {
-      show = present(row, today, false);
-    }
-    saved.set(workId, { version: rowVersion, show });
-    return show;
+    const show = snapshot.read(workId, rowVersion, row.data == null ? null : present(row, today, false));
+    return { ...show, tags, collectionIds };
   });
-  // Keep just the current day's latest snapshot in memory. Larger libraries
-  // still work without retaining an arbitrarily large object graph.
-  last = saved.size <= 500 ? { today, rows: saved } : undefined;
+  snapshot.finish();
   return {
     library: { today, collections: lists, shows },
     etag: `W/"${versions.digest("base64url")}"`,

@@ -237,6 +237,14 @@ describe.skipIf(!url)("collection homes and dashboard counts", () => {
       watching: [{ id: tv.id, next: { id: "a" }, count: 0, aired: 1, rewatching: true }],
       planned: [],
     });
+    expect((await dashboardShows(6, today)).watching[0].next.id).toBe("a");
+    // Recompute after midnight, even when nothing has been edited.
+    expect((await dashboardShows(6, "2030-01-02")).watching[0].aired).toBe(2);
+    // A change outside the Shows editor need not increment its revision.
+    await c`update show_details set personal = ${JSON.stringify({ ...viewer, cycleEventIds: ["old"] })} where work_id = ${tv.id}`;
+    expect((await dashboardShows(6, "2030-01-02")).watching[0]).toMatchObject({
+      count: 1, next: { id: "b" },
+    });
 
     await c`update show_details set personal = ${JSON.stringify(initial(tv.id))} where work_id = ${tv.id}`;
     expect(await dashboardShows(6, today)).toEqual({ watching: [], planned: [{ id: tv.id, kind: "show" }] });
