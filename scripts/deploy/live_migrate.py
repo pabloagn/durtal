@@ -175,6 +175,32 @@ class ContainerTransport(Transport):
         return [self.docker, 'exec', '-i', self.container, *tool, '-U', self.user, '-d', self.database]
 
 
+def local_restore(docker, container, user, database, dump):
+    """Restore into stock Postgres. Keep the original archive and its data section intact."""
+    command = ['exec', '-i', container]
+    restore = [*command, 'pg_restore', '--no-owner', '--no-privileges', '--exit-on-error']
+    target = ['-U', user, '-d', database]
+    with Path(dump).open('rb') as stream:
+        schema = docker(*restore, '--section=pre-data', '--file=-', stdin=stream, timeout=1800)
+        if schema.returncode:
+            raise Refusal('The dump schema could not be read by pg_restore 16')
+        # Neon emits a private column version option on newer tables. Strip
+        # only that standalone numeric option in pre-data, never COPY rows,
+        # constraints, mixed options, or another ALTER statement.
+        sql, removed = re.subn(
+            rb'(?m)^ALTER TABLE ONLY public\.[a-z_][a-z_0-9]* ALTER COLUMN [a-z_][a-z_0-9]* SET \(pg_attver=[0-9]+\);$',
+            b'', schema.stdout)
+        if removed:
+            result = docker(*command, *PSQL, *target, data=sql, timeout=1800)
+            if result.returncode:
+                raise Refusal('The dump schema did not restore into postgres:16')
+            restore.extend(['--section=data', '--section=post-data'])
+        stream.seek(0)
+        result = docker(*restore, *target, stdin=stream, timeout=1800)
+        if result.returncode:
+            raise Refusal('The dump did not restore into postgres:16; make it with this tool (pg_dump 16)')
+
+
 class Scratch:
     """A throwaway local postgres:16 for a rehearsal: no published port, removed on exit."""
     USER = DATABASE = 'durtal_rehearsal'
@@ -225,11 +251,7 @@ class Scratch:
         return ContainerTransport(self.docker, self.name, self.USER, database or self.DATABASE, self.log)
 
     def restore(self, dump):
-        with Path(dump).open('rb') as stream:
-            result = self._docker('exec', '-i', self.name, 'pg_restore', '--no-owner', '--no-privileges', '--exit-on-error',
-                                  '-U', self.USER, '-d', self.DATABASE, stdin=stream, timeout=1800)
-        if result.returncode:
-            raise Refusal('The dump did not restore into postgres:16; make it with this tool (pg_dump 16)')
+        local_restore(self._docker, self.name, self.USER, self.DATABASE, dump)
 
 
 DOLLAR_TAG = re.compile(r'\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$')

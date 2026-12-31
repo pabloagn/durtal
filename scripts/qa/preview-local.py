@@ -430,16 +430,13 @@ def main():
                        "-v", "ON_ERROR_STOP=1", "-U", "durtal_preview", "-d", DATABASE, input=sql)
 
         if args.from_dump:
-            with args.from_dump.open("rb") as dump:
-                try:
-                    run("docker", "exec", "-i", container, "pg_restore", "--no-owner", "--no-privileges",
-                        "--exit-on-error", "-U", "durtal_preview", "-d", DATABASE, stdin=dump)
-                except RuntimeError as error:
-                    if "unsupported version" in str(error):
-                        raise RuntimeError(
-                            f"{error}\nMake the backup with pg_dump 16: docker run --rm -e PGURL "
-                            "postgres:16 sh -c 'pg_dump --format=custom \"$PGURL\"' > FILE") from None
-                    raise
+            sys.path.insert(0, str(ROOT / "scripts/deploy"))
+            from live_migrate import local_restore
+
+            def docker(*argv, data=None, stdin=None, timeout=120):
+                return subprocess.run(["docker", *argv], input=data, stdin=stdin, timeout=timeout, capture_output=True)
+
+            local_restore(docker, container, "durtal_preview", DATABASE, args.from_dump)
             psql(SNAPSHOT)
             run("node", "--input-type=module", "-e", MIGRATE, cwd=ROOT, env=env)
             print(psql(RECONCILE), flush=True)
