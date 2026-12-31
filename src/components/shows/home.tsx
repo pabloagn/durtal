@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CalendarDays, Search, Tv } from "lucide-react";
@@ -11,7 +11,16 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SectionHeading } from "@/components/shared/section-heading";
-import { normalizeSearchText, searchTokens } from "@/lib/utils/search-text";
+import { FilterDropdown } from "@/components/shared/filter-dropdown";
+import { ActiveFilters } from "@/components/shared/active-filters";
+import {
+  filterShows,
+  readFilters,
+  showGroups,
+  showSorts,
+  writeFilters,
+  type ShowFilters,
+} from "@/lib/shows/library-filters";
 import type { Show, ShowEpisode } from "@/lib/shows/types";
 import { useShows } from "./provider";
 import { ShowDiary } from "./diary";
@@ -22,7 +31,6 @@ import {
   LoadError,
   code,
   displayDate,
-  labels,
   showHref,
   titleFor,
   Poster,
@@ -220,64 +228,51 @@ function Library({ watchlist }: { watchlist: boolean }) {
   const { shows, collections } = useShows();
   const params = useSearchParams();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState(
-    !watchlist && params.get("filter") === "archived" ? "archived" : "all",
-  );
-  const [sort, setSort] = useState("recent");
-  const [list, setList] = useState(params.get("list") ?? "");
   const [limit, setLimit] = useState(48);
-  const selected = shows.filter((s) =>
-    watchlist
-      ? s.statusLabel === "planned" && !s.archived
-      : s.archived === (filter === "archived"),
+  const filters = useMemo(
+    () => readFilters(params, watchlist),
+    [params, watchlist],
   );
-  const tags = [...new Set(selected.flatMap((s) => s.tags))].sort();
-  const genres = [...new Set(selected.flatMap((s) => s.genres))].sort();
-  const tokens = searchTokens(query);
-  const matches = selected
-    .filter((s) => {
-      if (
-        filter === "favourite"
-          ? !s.favourite
-          : filter === "anathema"
-            ? !s.anathema
-            : !["all", "archived"].includes(filter) && s.statusLabel !== filter
-      )
-        return false;
-      if (list.startsWith("tag:") && !s.tags.includes(list.slice(4)))
-        return false;
-      if (list.startsWith("genre:") && !s.genres.includes(list.slice(6)))
-        return false;
-      if (
-        list.startsWith("collection:") &&
-        !s.collectionIds.includes(list.slice(11))
-      )
-        return false;
-      if (!tokens.length) return true;
-      const text = normalizeSearchText(
-        [
-          s.title,
-          s.originalTitle,
-          s.year,
-          ...s.networks,
-          ...s.tags,
-          ...s.genres,
-          ...s.credits.map((c) => c.name),
-        ].join(" "),
-      );
-      return tokens.every((token) => text.includes(token));
-    })
-    .sort((a, b) =>
-      sort === "title"
-        ? a.title.localeCompare(b.title)
-        : sort === "rating"
-          ? (b.rating ?? 0) - (a.rating ?? 0)
-          : sort === "year"
-            ? (b.year ?? 0) - (a.year ?? 0)
-            : b.updatedAt.localeCompare(a.updatedAt),
-    );
-  const filtered = query || filter !== "all" || list;
-  if (!shows.length || (!selected.length && watchlist))
+  const sort =
+    showSorts.find((s) => s.value === params.get("sort"))?.value ?? "recent";
+  const selected = useMemo(
+    () =>
+      watchlist
+        ? shows.filter((s) => s.statusLabel === "planned" && !s.archived)
+        : shows,
+    [shows, watchlist],
+  );
+  const groups = useMemo(
+    () => showGroups(selected, collections, watchlist, filters),
+    [selected, collections, watchlist, filters],
+  );
+  const chips = groups.flatMap(({ key, label, options }) =>
+    options
+      .filter((o) => filters[key].includes(o.value))
+      .map((o) => ({
+        key,
+        group: label,
+        value: o.value,
+        label: o.label,
+      })),
+  );
+  const matches = filterShows(selected, filters, query, sort);
+  const filtered = !!query || chips.length > 0;
+
+  function update(next: ShowFilters, order = sort) {
+    const url = new URL(window.location.href);
+    writeFilters(url.searchParams, next);
+    if (order === "recent") url.searchParams.delete("sort");
+    else url.searchParams.set("sort", order);
+    window.history.replaceState(null, "", url);
+    setLimit(48);
+  }
+
+  function change(key: string, values: string[]) {
+    update({ ...filters, [key]: values });
+  }
+
+  if (!selected.length)
     return (
       <FindShows
         title={watchlist ? "Your watchlist is empty" : "No shows yet"}
@@ -286,77 +281,47 @@ function Library({ watchlist }: { watchlist: boolean }) {
     );
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="w-full min-w-0 sm:min-w-56 sm:flex-1">
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            placeholder="Search titles, people, tags…"
-          />
-        </div>
-        <Select
-          compact
-          ariaLabel="Filter shows"
-          value={filter}
-          options={[
-            { value: "all", label: "All shows" },
-            ...(!watchlist
-              ? Object.entries(labels).map(([value, label]) => ({
-                  value,
-                  label,
-                }))
-              : []),
-            { value: "favourite", label: "Favourites" },
-            { value: "anathema", label: "Anathema" },
-            ...(!watchlist ? [{ value: "archived", label: "Removed" }] : []),
-          ]}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setList("");
-          }}
-        />
-        <Select
-          compact
-          ariaLabel="Sort shows"
-          value={sort}
-          options={[
-            { value: "recent", label: "Recent" },
-            { value: "title", label: "Title" },
-            { value: "year", label: "Newest" },
-            { value: "rating", label: "My rating" },
-          ]}
-          onChange={(e) => setSort(e.target.value)}
-        />
-        {tags.length + genres.length + collections.length > 0 && (
-          <div className="w-full sm:w-52">
-            <Select
-              ariaLabel="Filter by list, genre or tag"
-              value={list}
-              onChange={(e) => setList(e.target.value)}
-              options={[
-                { value: "", label: "Lists, genres & tags" },
-                ...collections.map((c) => ({
-                  value: "collection:" + c.id,
-                  label: "List · " + c.name,
-                })),
-                ...genres.map((g) => ({ value: "genre:" + g, label: g })),
-                ...tags.map((t) => ({ value: "tag:" + t, label: "#" + t })),
-              ]}
+      <div className="@container">
+        <div
+          role="group"
+          aria-label="Show library controls"
+          className="grid grid-cols-2 items-center gap-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem] @min-[34rem]:gap-3"
+        >
+          <div className="col-span-full min-w-0 @min-[34rem]:col-span-1">
+            <SearchField
+              value={query}
+              onChange={(value) => {
+                setQuery(value);
+                setLimit(48);
+              }}
+              placeholder="Search titles, people, tags…"
             />
           </div>
-        )}
-        {filtered && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setQuery("");
-              setFilter("all");
-              setList("");
-            }}
-          >
-            Clear
-          </Button>
-        )}
+          <Select
+            ariaLabel="Sort shows"
+            value={sort}
+            options={showSorts}
+            onChange={(e) => update(filters, e.target.value)}
+          />
+          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-72 [&_.glass_label]:[overflow-wrap:anywhere]">
+            <FilterDropdown
+              groups={groups}
+              activeFilters={filters}
+              onFilterChange={change}
+              onClearAll={() => update({})}
+            />
+          </div>
+        </div>
+        <ActiveFilters
+          chips={chips}
+          onRemove={({ key, value }) =>
+            change(
+              key,
+              filters[key].filter((item) => item !== value),
+            )
+          }
+          onClearAll={() => update({})}
+        />
       </div>
       {matches.length ? (
         <>
@@ -373,8 +338,17 @@ function Library({ watchlist }: { watchlist: boolean }) {
           icon={Search}
           title={filtered ? "No matching shows" : "No active shows"}
           action={
-            !filtered && (
-              <Button onClick={() => setFilter("archived")}>
+            filtered ? (
+              <Button
+                onClick={() => {
+                  setQuery("");
+                  update({});
+                }}
+              >
+                Reset search and filters
+              </Button>
+            ) : (
+              <Button onClick={() => change("status", ["archived"])}>
                 View removed shows
               </Button>
             )

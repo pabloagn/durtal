@@ -33,3 +33,9 @@ The layout audit covered 22 views in five desktop and phone configurations. Addi
 Both lists use the same padded, full-width episode links. The date moves below the episode number on screens narrower than 390 pixels. The poster and date have equal outer insets at larger widths, including on hover and keyboard focus.
 
 Verified both lists with The Pitt in five desktop and mobile layouts. The January 7 entry opens Season 3. All 78 Shows tests, type checking, lint on the changed file and the production build passed. The Shows page measured 69 KB. Both local preview addresses now serve the same build with attribution confined to Settings.
+
+## Library and Watchlist controls
+
+Search, sort and the shared filter picker now use the same 32px field height and 44px touch targets. Narrow layouts give search a full row and split the next row evenly. The picker accepts multiple statuses, genres, marks, lists, tags and networks. Results match any selection in each category and every category in use. Individual chips remove a choice, and the address keeps selections and sort order, including earlier detail links. Removed shows remain opt-in.
+
+The Mac release can now read the optional TMDB token through its server-only runtime allowlist. Public and build settings reject it.

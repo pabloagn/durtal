@@ -14,18 +14,10 @@ import { formatMarkDate } from "@/components/books/mark-toggle";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { showImage } from "@/lib/shows/image";
 import { artworkStyle } from "@/lib/shows/artwork";
-import type { Hit, Show, ShowEpisode, Status } from "@/lib/shows/types";
+import type { Hit, Show, ShowEpisode } from "@/lib/shows/types";
 import { useShows } from "./provider";
 
-export const labels: Record<Status, string> = {
-  planned: "Watchlist",
-  watching: "Watching",
-  paused: "Paused",
-  dropped: "Dropped",
-  rewatching: "Rewatching",
-  "caught-up": "Caught up",
-  finished: "Completed",
-};
+export { statusLabels as labels } from "@/lib/shows/library-filters";
 export const showHref = (hit: Pick<Hit, "id">) => "/shows/tmdb-" + hit.id;
 export function code(e: ShowEpisode) {
   return (
