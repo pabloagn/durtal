@@ -7,7 +7,6 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { ShowRegion } from "./common";
 import { ShowAttribution } from "./attribution";
 import { Switch } from "@/components/ui/switch";
-import { SectionHeading } from "@/components/shared/section-heading";
 import type { ShowSettings } from "@/lib/shows/types";
 import { useShows } from "./provider";
 
@@ -32,10 +31,10 @@ function Toggle({
 }) {
   const { settings, configure } = useShows();
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4 text-sm">
+    <div className="flex min-h-11 items-center justify-between gap-4 text-xs">
       <label
         htmlFor={"shows-" + setting}
-        className="flex-1 cursor-pointer py-2"
+        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center py-2 [overflow-wrap:anywhere]"
       >
         {label}
       </label>
@@ -77,10 +76,10 @@ export function ShowPreferences() {
               />
             </section>
             <section>
-              <SectionHeading title="Notifications" />
-              <p className="type-caption mt-1 mb-2">
-                Schedules update when you visit Shows. Choose which alerts reach
-                your inbox on this device.
+              <h3 className="type-group-title mb-2">Notifications</h3>
+              <p className="mb-2 text-xs text-fg-secondary">
+                Choose which alerts reach your inbox on this device. Schedules
+                update when you visit Shows.
               </p>
               <div className="divide-y divide-glass-border">
                 {alerts.map(([setting, label]) => (
@@ -90,7 +89,7 @@ export function ShowPreferences() {
             </section>
             <Transfer />
             <section>
-              <SectionHeading title="Credits" />
+              <h3 className="type-group-title mb-2">Credits</h3>
               <ShowAttribution />
             </section>
           </div>

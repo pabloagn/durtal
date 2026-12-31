@@ -9,9 +9,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { RatingInput, RatingStars } from "@/components/shared/rating";
+import { CapAligned } from "@/components/shared/cap-aligned";
 import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { FadeImage } from "@/components/shared/fade-image";
-import { SectionHeading } from "@/components/shared/section-heading";
 import { toast } from "@/lib/notifications/toast";
 import { showImage } from "@/lib/shows/image";
 import type { ArtworkFrame, Show, ShowAction } from "@/lib/shows/types";
@@ -63,12 +63,14 @@ export function ReviewEditor({
       onSave={save}
     >
       <div className="space-y-4">
-        <RatingInput
-          value={rating}
-          onChange={setRating}
-          size={16}
-          label={"Your rating for " + target.label}
-        />
+        <div data-autofocus="" className="pointer-coarse:py-2.5">
+          <RatingInput
+            value={rating}
+            onChange={setRating}
+            size={16}
+            label={"Your rating for " + target.label}
+          />
+        </div>
         <Textarea
           label="Review"
           rows={5}
@@ -81,11 +83,11 @@ export function ReviewEditor({
             <summary className="cursor-pointer text-xs text-fg-secondary pointer-coarse:py-3">
               Rating history ({history.length})
             </summary>
-            <ul className="max-h-52 divide-y divide-glass-border overflow-y-auto">
+            <ul className="mt-2 max-h-52 divide-y divide-glass-border overflow-y-auto rounded-sm border border-glass-border">
               {history.map((entry, index) => (
                 <li
                   key={index}
-                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-xs"
                 >
                   <span>{displayDate(entry.at.slice(0, 10))}</span>
                   {entry.rating === null ? (
@@ -186,7 +188,7 @@ export function ArtPicker({
       dirty={dirty}
       onSave={save}
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="@container mb-4 flex items-center justify-between gap-2">
         <SegmentedControl
           options={[
             { value: "poster", label: "Posters" },
@@ -195,12 +197,14 @@ export function ArtPicker({
           value={kind}
           onChange={setKind}
           ariaLabel="Artwork"
+          fill
           disabled={busy}
         />
         <Button
           variant="ghost"
-          size="sm"
-          className="ml-auto -mr-2.5"
+          aria-label="Use default"
+          data-tooltip="Use default"
+          className="-mr-3"
           disabled={
             busy ||
             (draft[kind].path === null &&
@@ -209,7 +213,8 @@ export function ArtPicker({
           onClick={() => update({ path: null, frame: defaultFrame(kind) })}
         >
           <RotateCcw strokeWidth={1.5} />
-          Use default
+          <span className="hidden @min-[20rem]:inline">Use default</span>
+          <span className="@min-[20rem]:hidden">Default</span>
         </Button>
       </div>
       {current && (
@@ -320,7 +325,11 @@ const ArtworkChoices = memo(function ArtworkChoices({
                 alt=""
                 loading="lazy"
                 className="h-full w-full object-contain"
-                fallback={<span className="text-xs">Image unavailable</span>}
+                fallback={
+                  <span className="block p-2 text-micro text-fg-secondary [overflow-wrap:anywhere]">
+                    No image
+                  </span>
+                }
               />
               {selected && (
                 <span className="glass-chip absolute right-1 top-1 rounded-sm p-1">
@@ -334,8 +343,8 @@ const ArtworkChoices = memo(function ArtworkChoices({
     </div>
   ) : (
     !current && (
-      <p className="text-xs text-fg-secondary">
-        TMDB has no {kind} alternatives yet.
+      <p className="rounded-sm border border-glass-border p-4 text-center text-xs text-fg-secondary">
+        No {kind} images available.
       </p>
     )
   );
@@ -404,13 +413,16 @@ export function Organise({ show, onClose }: EditorProps) {
     >
       <div className="space-y-6">
         <section>
-          <SectionHeading title="Collections" as="h4" />
+          <h3 className="type-label mb-1.5">Collections</h3>
           {!!collections.length && (
-            <div className="mb-2 max-h-52 overflow-auto">
+            <div
+              data-autofocus=""
+              className="mb-2 max-h-52 overflow-y-auto rounded-sm border border-glass-border bg-bg-primary/80 p-1"
+            >
               {collections.map((c) => (
                 <label
                   key={c.id}
-                  className="flex min-h-8 cursor-pointer items-center gap-3 text-xs pointer-coarse:min-h-11"
+                  className="flex min-h-8 cursor-pointer items-center gap-3 rounded-sm px-2 py-1.5 text-xs hover:bg-bg-tertiary focus-within:bg-bg-tertiary has-checked:bg-selection-bg pointer-coarse:min-h-11"
                 >
                   <input
                     type="checkbox"
@@ -424,7 +436,9 @@ export function Organise({ show, onClose }: EditorProps) {
                       )
                     }
                   />
-                  <span className="[overflow-wrap:anywhere]">{c.name}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {c.name}
+                  </span>
                 </label>
               ))}
             </div>
@@ -477,17 +491,21 @@ export function Organise({ show, onClose }: EditorProps) {
                   aria-label={"Remove tag " + t}
                   aria-pressed
                   data-on=""
-                  className="row-chip h-auto min-h-7 max-w-full gap-1 py-1 pointer-coarse:h-auto pointer-coarse:min-h-11"
+                  className="row-chip show-chip"
                   onClick={() => setTags(tags.filter((tag) => tag !== t))}
                 >
-                  <span className="[overflow-wrap:anywhere]">{t}</span>
-                  <X className="size-3 shrink-0" strokeWidth={1.5} />
+                  <span className="flex min-w-0 items-start gap-1 text-left">
+                    <span className="min-w-0">{t}</span>
+                    <CapAligned height={12}>
+                      <X className="size-3" strokeWidth={1.5} />
+                    </CapAligned>
+                  </span>
                 </button>
               ))}
               {options.map((t) => (
                 <button
                   key={t}
-                  className="row-chip h-auto min-h-7 max-w-full bg-bg-tertiary/60 py-1 [overflow-wrap:anywhere] pointer-coarse:h-auto pointer-coarse:min-h-11"
+                  className="row-chip show-chip"
                   aria-label={"Add tag " + t}
                   onClick={() => {
                     setTags([...tags, t]);

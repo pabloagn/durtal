@@ -246,6 +246,9 @@ export function FilterDropdown({
     const container = containerRef.current;
     function handleFocusOut(e: FocusEvent) {
       const next = e.relatedTarget;
+      // A pointer press on a label in a modal can focus the dialog itself
+      // before the click reaches the checkbox. Outside presses close above.
+      if (next && next === container?.closest("dialog")) return;
       if (next instanceof Node && !container?.contains(next)) setOpen(false);
     }
     container?.addEventListener("focusout", handleFocusOut);
@@ -258,8 +261,8 @@ export function FilterDropdown({
   // button, a link or a section tab keeps its own Enter (SLN-641)
   useEffect(() => {
     if (!open) return;
-    function handleKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || isComposing(e)) return;
+    function handleKey(e: Event) {
+      if (!(e instanceof KeyboardEvent) || e.defaultPrevented || isComposing(e)) return;
       const target = e.target instanceof Element ? e.target : null;
       const enter =
         e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey &&
@@ -269,8 +272,11 @@ export function FilterDropdown({
       setOpen(false);
       triggerRef.current?.focus();
     }
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+    // In a dialog, let the panel take Escape before the document's handler
+    // dismisses the whole dialog. Page filters keep the document listener.
+    const owner = containerRef.current?.closest("dialog") ?? document;
+    owner.addEventListener("keydown", handleKey);
+    return () => owner.removeEventListener("keydown", handleKey);
   }, [open]);
 
   // The panel hangs from the button's right edge; on a narrow window it

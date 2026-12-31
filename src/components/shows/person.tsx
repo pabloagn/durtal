@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { Prose } from "@/components/shared/prose";
 import { Button, buttonClass } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useShows } from "./provider";
 import { WatchAll } from "./watch-all";
 import {
@@ -60,8 +61,8 @@ export function ShowPerson({
         </p>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-start gap-4">
-            <div className="w-20 shrink-0 sm:w-32">
+          <div className="flow-root sm:flex sm:items-start sm:gap-4">
+            <div className="float-left mb-2 mr-4 w-20 shrink-0 sm:m-0 sm:w-32">
               <Portrait name={data.name} photo={data.photo} />
             </div>
             <div className="min-w-0 space-y-3">
@@ -86,7 +87,8 @@ export function ShowPerson({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="-ml-2.5"
+                      className="-ml-2.5 mt-2"
+                      aria-expanded={expanded}
                       onClick={() => setExpanded(!expanded)}
                     >
                       {expanded ? "Less" : "Full biography"}
@@ -98,11 +100,11 @@ export function ShowPerson({
           </div>
           {seen.length > 0 && (
             <section>
-              <SectionHeading title="Seen in" count={seen.length} />
+              <SectionHeading as="h3" title="Seen in" count={seen.length} />
               <div className="flex flex-wrap gap-2">
                 {seen.map((s) => (
                   <Link
-                    className="row-chip"
+                    className="row-chip show-chip"
                     href={showHref(s)}
                     key={s.id}
                     prefetch={false}
@@ -114,26 +116,27 @@ export function ShowPerson({
             </section>
           )}
           <section>
-            <SectionHeading title="Filmography" count={credits.length} />
-            <div className="mb-4 flex flex-wrap gap-2">
-              {["Shows", "Films"].map((name, i) => (
-                <Button
-                  key={name}
-                  size="sm"
-                  aria-pressed={film === !!i}
-                  variant={film === !!i ? "primary" : "secondary"}
-                  onClick={() => {
-                    setFilm(!!i);
-                    setLimit(18);
-                  }}
-                >
-                  {name}
-                </Button>
-              ))}
+            <SectionHeading
+              as="h3"
+              title="Filmography"
+              count={credits.length}
+            />
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <SegmentedControl
+                ariaLabel="Filmography"
+                options={[
+                  { value: "tv", label: "Shows" },
+                  { value: "movie", label: "Films" },
+                ]}
+                value={film ? "movie" : "tv"}
+                onChange={(media) => {
+                  setFilm(media === "movie");
+                  setLimit(18);
+                }}
+              />
               {settings.spoilers && !film && (
                 <Button
-                  variant="ghost"
-                  size="sm"
+                  aria-pressed={reveal}
                   onClick={() => setReveal(!reveal)}
                 >
                   {hide ? "Reveal roles" : "Hide roles"}
@@ -157,7 +160,7 @@ export function ShowPerson({
                       <p className="text-sm text-fg-primary [overflow-wrap:anywhere]">
                         {hit.title}
                       </p>
-                      <p className="text-xs text-fg-secondary">
+                      <p className="text-xs text-fg-secondary [overflow-wrap:anywhere]">
                         {[hit.year, film || !hide ? hit.job : null]
                           .filter(Boolean)
                           .join(" · ")}
@@ -168,7 +171,7 @@ export function ShowPerson({
                 return (
                   <li
                     key={hit.id}
-                    className="grid min-w-0 grid-cols-1 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3"
+                    className="show-inset-row grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3"
                   >
                     {film ? (
                       <a
@@ -201,7 +204,9 @@ export function ShowPerson({
               })}
             </ul>
             {credits.length > limit && (
-              <Button onClick={() => setLimit(limit + 30)}>Show more</Button>
+              <Button className="mt-4" onClick={() => setLimit(limit + 30)}>
+                Show more
+              </Button>
             )}
           </section>
         </div>

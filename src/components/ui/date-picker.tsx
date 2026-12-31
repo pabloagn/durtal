@@ -24,6 +24,8 @@ interface DatePickerProps {
   max?: string;
   placeholder?: string;
   id?: string;
+  /** Expand into the form's scroll area, e.g. just above a pinned dialog footer. */
+  inline?: boolean;
 }
 
 export function DatePicker({
@@ -36,6 +38,7 @@ export function DatePicker({
   max,
   placeholder = "Choose a date",
   id,
+  inline = false,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   // The label names the field even when the caller passes no id (SLN-932)
@@ -45,6 +48,7 @@ export function DatePicker({
   const { readingWeekStart } = useAppSettings();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const calendarRef = useRef<HTMLDivElement>(null);
   const closeCalendar = useCallback(() => {
     setOpen(false);
     triggerRef.current?.focus({ preventScroll: true });
@@ -88,9 +92,10 @@ export function DatePicker({
   // The shared Escape owner closes this layer before it can reach the parent.
   useLayoutEffect(() => {
     if (!open) return;
+    if (inline) calendarRef.current?.scrollIntoView({ block: "nearest" });
     const lease = acquireSurface(closeCalendar);
     return () => lease.release();
-  }, [open, closeCalendar]);
+  }, [open, closeCalendar, inline]);
 
   return (
     <div className="space-y-1.5" ref={containerRef}>
@@ -109,6 +114,8 @@ export function DatePicker({
           type="button"
           ref={triggerRef}
           id={fieldId}
+          aria-expanded={open}
+          aria-controls={open ? ownId + "-calendar" : undefined}
           // The chosen day is a draft's state (SLN-631): a dialog asks before losing it
           data-draft-value={value ?? ""}
           onClick={() => open ? closeCalendar() : setOpen(true)}
@@ -127,7 +134,13 @@ export function DatePicker({
         </button>
 
         {open && (
-          <div className="glass absolute z-50 mt-1">
+          <div
+            ref={calendarRef}
+            id={ownId + "-calendar"}
+            className={inline
+              ? "relative mt-2 w-full max-w-[20.75rem] scroll-my-2 rounded-sm border border-glass-border bg-bg-secondary"
+              : "glass absolute z-50 mt-1"}
+          >
             <DayPicker
               mode="single"
               selected={selected}
@@ -137,22 +150,24 @@ export function DatePicker({
               weekStartsOn={readingWeekStart === 7 ? 0 : 1}
               showOutsideDays
               classNames={{
-                root: "p-3",
+                root: inline ? "p-2" : "p-3",
                 months: "flex flex-col",
-                month_caption:
-                  "flex items-center justify-center font-serif text-sm text-fg-primary mb-2",
-                nav: "flex items-center justify-between absolute top-3 left-3 right-3",
-                button_previous:
-                  "rounded-sm p-1 text-fg-muted transition-colors hover:bg-bg-tertiary hover:text-fg-secondary",
-                button_next:
-                  "rounded-sm p-1 text-fg-muted transition-colors hover:bg-bg-tertiary hover:text-fg-secondary",
+                month_caption: "flex items-center justify-center font-serif text-sm text-fg-primary mb-2" +
+                  (inline ? " h-8 pointer-coarse:h-11" : ""),
+                nav: inline
+                  ? "flex items-center justify-between absolute top-2 left-2 right-2 [&>button]:grid [&>button]:size-8 [&>button]:place-items-center pointer-coarse:[&>button]:size-11"
+                  : "flex items-center justify-between absolute top-3 left-3 right-3",
+                button_previous: "rounded-sm p-1 text-fg-muted transition-colors hover:bg-bg-tertiary hover:text-fg-secondary",
+                button_next: "rounded-sm p-1 text-fg-muted transition-colors hover:bg-bg-tertiary hover:text-fg-secondary",
+                month_grid: inline ? "w-full table-fixed" : "",
                 weekdays: "flex",
                 weekday:
-                  "w-8 text-center font-mono text-micro text-fg-secondary uppercase",
+                  (inline ? "flex-1" : "w-8") + " text-center font-mono text-micro text-fg-secondary uppercase",
                 week: "flex",
-                day: "p-0",
+                day: inline ? "min-w-0 flex-1 p-0" : "p-0",
                 day_button:
-                  "flex h-8 w-8 items-center justify-center rounded-sm text-xs text-fg-secondary transition-colors hover:bg-bg-tertiary hover:text-fg-primary",
+                  (inline ? "w-full h-8 pointer-coarse:h-11" : "h-8 w-8") +
+                  " flex items-center justify-center rounded-sm text-xs text-fg-secondary transition-colors hover:bg-bg-tertiary hover:text-fg-primary",
                 selected:
                   "!bg-accent-primary/20 !text-fg-primary font-medium",
                 today: "font-bold text-accent-gold",
@@ -175,7 +190,7 @@ export function DatePicker({
                   ),
               }}
             />
-            {value && (
+            {value && !inline && (
               <div className="border-t border-glass-border px-3 py-2">
                 <button
                   type="button"

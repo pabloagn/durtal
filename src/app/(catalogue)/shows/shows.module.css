@@ -3,14 +3,117 @@
   display: contents;
 }
 
+/* The surface that paints the highlight owns the inset. Keep the thumbnail
+   and the entire hit area of the trailing action inside it, even on focus. */
+@layer components {
+  .shows :global(.show-inset-row) {
+    padding: 0.75rem;
+    border-radius: var(--radius-sm);
+    transition: background-color 150ms;
+  }
+
+  @media (min-width: 40rem) {
+    .shows :global(.show-inset-row) {
+      padding-inline: 1rem;
+    }
+  }
+
+  @media (hover: hover) {
+    .shows :global(.show-inset-row):hover {
+      background-color: var(--color-bg-secondary);
+    }
+  }
+
+  .shows :global(.show-inset-row):has(:focus-visible),
+  .shows :global(.show-inset-row):focus-visible {
+    background-color: var(--color-bg-secondary);
+  }
+}
+
 /* The picker floats over high-contrast posters. Keep both menus legible
    when iOS omits backdrop blur, including during a scroll. */
-.shows [data-show-controls] :global(.glass) {
+.shows [data-show-controls] :global(.glass),
+.shows :global(.glass):has(> [role="listbox"]) {
   --color-glass-tint: var(--color-bg-secondary);
 }
 
+.shows [role="listbox"] [role="option"] {
+  column-gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.shows [role="listbox"] [role="option"] > :last-child {
+  flex-shrink: 0;
+}
+
+.shows :global(.show-chip) {
+  height: auto;
+  min-height: 1.75rem;
+  justify-content: center;
+  padding-block: 0.25rem;
+  overflow-wrap: anywhere;
+  background-color: color-mix(in oklab, var(--color-bg-tertiary) 60%, transparent);
+}
+
+/* The diary always has four totals. Keep complete rows at every width. */
+.shows [data-show-totals] > dl {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.shows [data-show-totals] > dl > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+@container (min-width: 46rem) {
+  .shows [data-show-totals] > dl {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 26rem) {
+  .shows [data-show-totals] > dl {
+    gap: 0.5rem;
+  }
+
+  .shows [data-show-totals] > dl > div {
+    padding: 0.75rem;
+  }
+
+  .shows [data-show-totals] dd {
+    font-size: var(--text-2xl);
+    line-height: var(--text-2xl--line-height);
+  }
+}
+
+@media (hover: hover) {
+  .shows :global(.show-chip):hover {
+    background-color: var(--color-bg-tertiary);
+  }
+}
+
+/* Show, episode and person names come from the catalogue. Preserve the
+   complete name without letting a long title displace the close control. */
+.shows dialog > :global(.type-dialog-title) > :first-child {
+  overflow-wrap: anywhere;
+  max-height: min(8rem, 23dvh);
+  overflow-y: auto;
+}
+
+@media (max-width: 30rem), (max-height: 30rem) {
+  .shows dialog[open] > div {
+    padding-inline: 1rem;
+  }
+}
+
 @media (pointer: coarse) {
-  .shows [data-show-controls] [role="option"] {
+  .shows :global(.show-chip) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .shows [role="listbox"] [role="option"] {
     min-height: 44px;
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Check,
@@ -52,6 +52,13 @@ export function Episodes({ show }: { show: Show }) {
   const [review, setReview] = useState<ReviewTarget>();
   const [limit, setLimit] = useState(50);
   const season = seasons.find((s) => s.number === selected) ?? seasons[0];
+  const guide = useRef<HTMLElement>(null);
+  const ready = !!season;
+  // The route can finish navigating before the asynchronous guide is present.
+  useEffect(() => {
+    if (ready && !requested && location.hash === "#episodes")
+      guide.current?.scrollIntoView({ block: "start" });
+  }, [ready, requested]);
   if (!season)
     return (
       <p className="text-sm text-fg-secondary">
@@ -70,8 +77,9 @@ export function Episodes({ show }: { show: Show }) {
   );
   const rating = show.reviews[seasonKey];
   const Icon = reveal ? EyeOff : Eye;
+  const canLog = seasons.some((s) => s.aired > s.watched);
   return (
-    <section id="episodes" className="scroll-mt-20">
+    <section ref={guide} id="episodes" className="scroll-mt-20">
       <SeasonPicker
         seasons={seasons}
         value={season.number}
@@ -81,7 +89,7 @@ export function Episodes({ show }: { show: Show }) {
           setReveal(false);
         }}
       />
-      <div className="mb-3 mt-3 space-y-3">
+      <div className="my-4 space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-secondary">
           <span>{seasonProgress(season)}</span>
           {rating?.rating && <RatingStars value={rating.rating} />}
@@ -95,18 +103,19 @@ export function Episodes({ show }: { show: Show }) {
             </span>
           )}
         </div>
-        <div className="flex flex-wrap gap-1">
-          <Button size="sm" onClick={() => setBulk(true)}>
-            <CheckCheck strokeWidth={1.5} />
-            Mark episodes watched
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setReview(target)}>
+        <div className="flex flex-wrap gap-2 max-sm:[&>button]:grow">
+          {canLog && (
+            <Button size="sm" onClick={() => setBulk(true)}>
+              <CheckCheck strokeWidth={1.5} />
+              Mark episodes watched
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setReview(target)}>
             {rating ? "Edit season review" : "Rate season"}
           </Button>
           {settings.spoilers && list.some((ep) => !seen.has(ep.id)) && (
             <Button
               size="sm"
-              variant="ghost"
               aria-pressed={reveal}
               aria-description="Spoilers for unwatched episodes in this season"
               onClick={() => setReveal((v) => !v)}
@@ -120,10 +129,10 @@ export function Episodes({ show }: { show: Show }) {
         </div>
         {season.overview && !list.some(hidden) && (
           <details>
-            <summary className="cursor-pointer text-xs text-fg-secondary pointer-coarse:py-3">
+            <summary className="cursor-pointer py-1 text-xs text-fg-secondary pointer-coarse:py-3">
               Season overview
             </summary>
-            <Prose>{season.overview}</Prose>
+            <Prose className="mt-2">{season.overview}</Prose>
           </details>
         )}
         {rating?.review && (
@@ -146,10 +155,10 @@ export function Episodes({ show }: { show: Show }) {
           return (
             <li
               key={ep.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-sm hover:bg-bg-secondary"
+              className="show-inset-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
             >
               <button
-                className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left"
+                className="flex min-w-0 items-center gap-3 rounded-sm text-left"
                 aria-label={"View " + code(ep) + " · " + title}
                 onClick={() => setDetails(ep.id)}
               >
@@ -173,8 +182,8 @@ export function Episodes({ show }: { show: Show }) {
                       Up next
                     </div>
                   )}
-                  <div className="line-clamp-2 text-sm [overflow-wrap:anywhere]">
-                    {!hidden(ep) && (
+                  <div className="text-sm [overflow-wrap:anywhere]">
+                    {!hidden(ep) && title !== titleFor(ep, true) && (
                       <span className="mr-2 font-mono text-xs text-fg-secondary">
                         {ep.number}
                       </span>
@@ -186,7 +195,7 @@ export function Episodes({ show }: { show: Show }) {
                       {ep.airDate
                         ? displayDate(ep.airDate)
                         : "Air date pending"}
-                      {ep.runtime ? " · " + ep.runtime + " min" : ""}
+                      {ep.runtime ? " · " + ep.runtime + "\u00a0min" : ""}
                     </span>
                     {scored?.rating && <RatingStars value={scored.rating} />}
                   </div>
@@ -230,7 +239,9 @@ export function Episodes({ show }: { show: Show }) {
         </p>
       )}
       {list.length > limit && (
-        <Button onClick={() => setLimit((n) => n + 50)}>More episodes</Button>
+        <Button className="mt-4" onClick={() => setLimit((n) => n + 50)}>
+          More episodes
+        </Button>
       )}
       {bulk && (
         <WatchDialog
@@ -297,9 +308,9 @@ function EpisodeDialog({
       title={title}
       description={[
         show.title,
-        code(ep),
+        code(ep).replaceAll(" ", "\u00a0"),
         ep.airDate ? displayDate(ep.airDate) : "",
-        ep.runtime ? ep.runtime + " min" : "",
+        ep.runtime ? ep.runtime + "\u00a0min" : "",
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -355,7 +366,7 @@ function EpisodeDialog({
               {history.map((event) => (
                 <li
                   key={event.id}
-                  className="flex items-center justify-between gap-3 py-1 text-xs"
+                  className="flex items-center justify-between gap-3 py-2 text-xs"
                 >
                   <span>{displayDate(event.watchedOn)}</span>
                   <Button
@@ -484,16 +495,16 @@ function WatchDialog({
               />
             )}
             {range === "pick" && (
-              <div className="max-h-52 overflow-auto">
+              <div className="max-h-52 divide-y divide-glass-border overflow-auto overscroll-contain rounded-sm border border-glass-border">
                 {available.map((ep) => (
                   <label
                     key={ep.id}
-                    className="flex min-h-8 cursor-pointer items-center gap-3 text-xs pointer-coarse:min-h-11"
+                    className="flex min-h-8 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-bg-tertiary pointer-coarse:min-h-11"
                   >
                     <input
                       type="checkbox"
                       checked={picked.has(ep.id)}
-                      className="size-4 accent-accent-primary"
+                      className="size-4 shrink-0 accent-accent-primary"
                       onChange={() => {
                         const copy = new Set(picked);
                         if (!copy.delete(ep.id)) copy.add(ep.id);
@@ -519,6 +530,7 @@ function WatchDialog({
           </>
         )}
         <DatePicker
+          inline
           label="Watched on"
           max={today}
           value={date}
@@ -526,7 +538,12 @@ function WatchDialog({
           placeholder="Date unknown"
         />
         {date && (
-          <Button size="sm" variant="ghost" onClick={() => setDate("")}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="-ml-2.5"
+            onClick={() => setDate("")}
+          >
             I don’t know the date
           </Button>
         )}
@@ -541,7 +558,11 @@ function WatchDialog({
           busy={busy}
           onClick={save}
         >
-          {single ? "Save watch" : "Log " + total(selected.length)}
+          {single
+            ? "Save watch"
+            : selected.length
+              ? "Log " + total(selected.length)
+              : "Log episodes"}
         </Button>
       </DialogFooter>
     </Dialog>

@@ -11,8 +11,7 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SectionHeading } from "@/components/shared/section-heading";
-import { FilterDropdown } from "@/components/shared/filter-dropdown";
-import { ActiveFilters } from "@/components/shared/active-filters";
+import { countLabel } from "@/lib/utils/format";
 import {
   filterShows,
   readFilters,
@@ -31,9 +30,10 @@ import {
   LoadError,
   code,
   displayDate,
-  showHref,
   titleFor,
-  Poster,
+  ShowFilterBar,
+  EpisodeList,
+  EpisodeListItem,
 } from "./common";
 import { ShowShelf, NextCard } from "./cards";
 
@@ -96,7 +96,7 @@ export function ShowsHome() {
         {error ? (
           <LoadError error={error} retry={reload} />
         ) : loading ? (
-          <LoadingShows />
+          <LoadingShows view={view} />
         ) : view === "discover" ? (
           <Discover
             initial={params.get("q") ?? ""}
@@ -182,7 +182,7 @@ function UpNext() {
         <section aria-label="Next episode" className="space-y-4">
           <NextCard show={first} lead />
           {queue.length > 1 && (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4">
               {queue.slice(1).map((s) => (
                 <NextCard key={s.id} show={s} />
               ))}
@@ -246,18 +246,9 @@ function Library({ watchlist }: { watchlist: boolean }) {
     () => showGroups(selected, collections, watchlist, filters),
     [selected, collections, watchlist, filters],
   );
-  const chips = groups.flatMap(({ key, label, options }) =>
-    options
-      .filter((o) => filters[key].includes(o.value))
-      .map((o) => ({
-        key,
-        group: label,
-        value: o.value,
-        label: o.label,
-      })),
-  );
   const matches = filterShows(selected, filters, query, sort);
-  const filtered = !!query || chips.length > 0;
+  const filtered =
+    !!query || Object.values(filters).some((values) => values.length);
 
   function update(next: ShowFilters, order = sort) {
     const url = new URL(window.location.href);
@@ -266,10 +257,6 @@ function Library({ watchlist }: { watchlist: boolean }) {
     else url.searchParams.set("sort", order);
     window.history.replaceState(null, "", url);
     setLimit(48);
-  }
-
-  function change(key: string, values: string[]) {
-    update({ ...filters, [key]: values });
   }
 
   if (!selected.length)
@@ -281,50 +268,30 @@ function Library({ watchlist }: { watchlist: boolean }) {
     );
   return (
     <div className="space-y-6">
-      <div className="@container">
-        <div
-          role="group"
-          aria-label="Show library controls"
-          data-show-controls=""
-          className="grid grid-cols-2 items-center gap-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem] @min-[34rem]:gap-3"
-        >
-          <div className="col-span-full min-w-0 @min-[34rem]:col-span-1">
-            <SearchField
-              value={query}
-              onChange={(value) => {
-                setQuery(value);
-                setLimit(48);
-              }}
-              placeholder="Search titles, people, tags…"
-            />
-          </div>
-          <Select
-            ariaLabel="Sort shows"
-            value={sort}
-            options={showSorts}
-            onChange={(e) => update(filters, e.target.value)}
+      <ShowFilterBar
+        label="Show library controls"
+        groups={groups}
+        sections={groups.map((group) => group.section)}
+        filters={filters}
+        onChange={update}
+      >
+        <div className="col-span-full min-w-0 @min-[34rem]:col-span-1">
+          <SearchField
+            value={query}
+            onChange={(value) => {
+              setQuery(value);
+              setLimit(48);
+            }}
+            placeholder="Search titles, people, tags…"
           />
-          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[26rem] [&_.glass_label]:[overflow-wrap:anywhere]">
-            <FilterDropdown
-              groups={groups}
-              sections={groups.map((group) => group.section)}
-              activeFilters={filters}
-              onFilterChange={change}
-              onClearAll={() => update({})}
-            />
-          </div>
         </div>
-        <ActiveFilters
-          chips={chips}
-          onRemove={({ key, value }) =>
-            change(
-              key,
-              filters[key].filter((item) => item !== value),
-            )
-          }
-          onClearAll={() => update({})}
+        <Select
+          ariaLabel="Sort shows"
+          value={sort}
+          options={showSorts}
+          onChange={(e) => update(filters, e.target.value)}
         />
-      </div>
+      </ShowFilterBar>
       {matches.length ? (
         <>
           <p className="type-caption" aria-live="polite">
@@ -332,7 +299,9 @@ function Library({ watchlist }: { watchlist: boolean }) {
           </p>
           <ShowShelf hits={matches.slice(0, limit)} />
           {limit < matches.length && (
-            <Button onClick={() => setLimit(limit + 48)}>Show more</Button>
+            <div className="flex justify-center">
+              <Button onClick={() => setLimit(limit + 48)}>Show more</Button>
+            </div>
           )}
         </>
       ) : (
@@ -350,7 +319,9 @@ function Library({ watchlist }: { watchlist: boolean }) {
                 Reset search and filters
               </Button>
             ) : (
-              <Button onClick={() => change("status", ["archived"])}>
+              <Button
+                onClick={() => update({ ...filters, status: ["archived"] })}
+              >
                 View removed shows
               </Button>
             )
@@ -368,51 +339,35 @@ interface Airing {
 function Airings({ rows }: { rows: Airing[] }) {
   const { today, settings } = useShows();
   return (
-    <ul className="divide-y divide-glass-border rounded-sm border border-glass-border">
+    <EpisodeList>
       {rows.map(({ show, ep }) => (
-        <li
-          key={show.id + "-" + ep.id}
-          className="first:rounded-t-sm last:rounded-b-sm"
-        >
-          <Link
-            href={
-              showHref(show) +
-              "?episode=" +
-              encodeURIComponent(ep.id) +
-              "#episodes"
-            }
-            className="flex items-center gap-3 rounded-[inherit] bg-bg-secondary p-3 transition-colors hover:bg-bg-tertiary focus-visible:bg-bg-tertiary sm:gap-4 sm:p-4"
-          >
-            <div className="w-11 shrink-0 overflow-hidden rounded-sm">
-              <Poster hit={show} />
+        <EpisodeListItem key={show.id + "-" + ep.id} show={show} episode={ep}>
+          <div className="flex min-w-0 flex-1 flex-col gap-1 min-[390px]:flex-row min-[390px]:items-center min-[390px]:gap-4">
+            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <p className="type-item-title">{show.title}</p>
+              <p className="text-xs text-fg-secondary">
+                {code(ep)}
+                {settings.spoilers &&
+                !show.log.events.some((e) => e.episodeId === ep.id)
+                  ? ""
+                  : " · " + titleFor(ep, false)}
+              </p>
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1 min-[390px]:flex-row min-[390px]:items-center min-[390px]:gap-4">
-              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <p className="type-item-title">{show.title}</p>
-                <p className="text-xs text-fg-secondary">
-                  {code(ep)}
-                  {settings.spoilers &&
-                  !show.log.events.some((e) => e.episodeId === ep.id)
-                    ? ""
-                    : " · " + titleFor(ep, false)}
-                </p>
-              </div>
-              <time
-                className="shrink-0 whitespace-nowrap font-mono text-micro text-fg-secondary"
-                dateTime={ep.airDate ?? undefined}
-              >
-                {ep.airDate === today ? "Today" : displayDate(ep.airDate)}
-              </time>
-            </div>
-          </Link>
-        </li>
+            <time
+              className="shrink-0 whitespace-nowrap font-mono text-micro text-fg-secondary"
+              dateTime={ep.airDate ?? undefined}
+            >
+              {ep.airDate === today ? "Today" : displayDate(ep.airDate)}
+            </time>
+          </div>
+        </EpisodeListItem>
       ))}
-    </ul>
+    </EpisodeList>
   );
 }
 function Calendar() {
   const { today, shows } = useShows();
-  const [month, setMonth] = useState("");
+  const [filters, setFilters] = useState<ShowFilters>({});
   const rows = shows
     .filter((s) => !s.archived && s.statusLabel !== "dropped")
     .flatMap((show) =>
@@ -428,8 +383,11 @@ function Calendar() {
       year: "numeric",
       timeZone: "UTC",
     });
+  const monthsSelected = filters.month;
   const selected = rows.filter((r) =>
-    month ? r.ep.airDate!.startsWith(month) : r.ep.airDate! >= today,
+    monthsSelected?.length
+      ? monthsSelected.includes(r.ep.airDate!.slice(0, 7))
+      : r.ep.airDate! >= today,
   );
   const groups = new Map<string, Airing[]>();
   for (const item of selected) {
@@ -439,19 +397,28 @@ function Calendar() {
   }
   return (
     <div className="space-y-6">
-      <div className="w-56">
-        <Select
-          ariaLabel="Release month"
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          options={[
-            { value: "", label: "Today and upcoming" },
-            ...months
-              .toReversed()
-              .map((key) => ({ value: key, label: keyLabel(key) })),
+      {months.length > 0 && (
+        <ShowFilterBar
+          label="Release calendar filters"
+          groups={[
+            {
+              key: "month",
+              label: "Release month",
+              options: months
+                .toReversed()
+                .map((value) => ({ value, label: keyLabel(value) })),
+            },
           ]}
-        />
-      </div>
+          filters={filters}
+          onChange={setFilters}
+        >
+          <p className="text-sm text-fg-secondary" aria-live="polite">
+            {monthsSelected?.length
+              ? countLabel(selected.length, "episode")
+              : "Today and upcoming"}
+          </p>
+        </ShowFilterBar>
+      )}
       {selected.length ? (
         [...groups].map(([key, airings]) => (
           <section key={key}>

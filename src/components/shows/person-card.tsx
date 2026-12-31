@@ -29,9 +29,11 @@ export function PersonCard({
       <span className="mt-2 line-clamp-2 h-[2lh] shrink-0 text-sm [overflow-wrap:anywhere]">
         {name}
       </span>
-      <span className="mt-0.5 line-clamp-2 h-[2lh] shrink-0 text-xs text-fg-secondary [overflow-wrap:anywhere]">
-        {roles}
-      </span>
+      {roles && (
+        <span className="mt-0.5 line-clamp-2 h-[2lh] shrink-0 text-xs text-fg-secondary [overflow-wrap:anywhere]">
+          {roles}
+        </span>
+      )}
     </button>
   );
 }

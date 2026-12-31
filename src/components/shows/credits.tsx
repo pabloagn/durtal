@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Select } from "@/components/ui/select";
+import { ActiveFilters } from "@/components/shared/active-filters";
+import { FilterDropdown } from "@/components/shared/filter-dropdown";
 import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { searchTokens, normalizeSearchText } from "@/lib/utils/search-text";
 import type { ShowCredit } from "@/lib/shows/types";
@@ -54,14 +55,18 @@ export function Credits({
           ))}
         </HorizontalCarousel>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {people.length > 0 && (
           <Button size="sm" onClick={() => setAll(true)}>
             See all {people.length} {people.length === 1 ? "person" : "people"}
           </Button>
         )}
         {protectedCast && (
-          <Button variant="ghost" size="sm" onClick={() => setReveal(!reveal)}>
+          <Button
+            size="sm"
+            aria-pressed={reveal}
+            onClick={() => setReveal(!reveal)}
+          >
             <RevealIcon strokeWidth={1.5} />
             {reveal ? "Hide cast" : "Reveal cast"}
           </Button>
@@ -87,46 +92,69 @@ function CreditIndex({
   onSelect,
 }: CreditProps & { onClose: () => void; onSelect: (id: number) => void }) {
   const [query, setQuery] = useState("");
-  const [job, setJob] = useState("");
+  const [jobs, setJobs] = useState<string[]>([]);
   const [limit, setLimit] = useState(60);
-  const jobs = [...new Set(credits.map((c) => c.job))].sort();
+  const options = [...new Set(credits.map((c) => c.job))].sort();
   const tokens = searchTokens(query);
-  const people = grouped(credits.filter((c) => !job || c.job === job)).filter(
-    ({ person, roles }) => {
-      const text = normalizeSearchText(
-        person.name + " " + [...roles].join(" "),
-      );
-      return tokens.every((t) => text.includes(t));
-    },
-  );
+  const people = grouped(
+    credits.filter((c) => !jobs.length || jobs.includes(c.job)),
+  ).filter(({ person, roles }) => {
+    const text = normalizeSearchText(person.name + " " + [...roles].join(" "));
+    return tokens.every((t) => text.includes(t));
+  });
   return (
-    <Dialog open title="Cast and crew" onClose={onClose}>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="min-w-[min(14rem,100%)] flex-1">
+    <Dialog
+      open
+      title="Cast and crew"
+      onClose={onClose}
+      className="h-[min(44rem,90dvh)] max-w-2xl"
+    >
+      <div className="mb-4">
+        <div
+          data-show-controls=""
+          className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2"
+        >
           <SearchField
             label="Find a name, role or character…"
-            placeholder="Name or role…"
+            placeholder="Search…"
             value={query}
             onChange={setQuery}
           />
+          <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[min(17rem,100vw-4rem)] [&_.glass_label]:[overflow-wrap:anywhere] [&_.glass>div:first-child]:max-h-[clamp(6rem,90dvh-13rem,18rem)] [&_.glass>div:first-child]:overscroll-contain">
+            <FilterDropdown
+              groups={[
+                {
+                  key: "job",
+                  label: "Roles",
+                  options: options.map((label) => ({ label, value: label })),
+                },
+              ]}
+              activeFilters={{ job: jobs }}
+              onFilterChange={(_, values) => setJobs(values)}
+              onClearAll={() => setJobs([])}
+            />
+          </div>
         </div>
-        <Select
-          compact
-          ariaLabel="Role"
-          options={[
-            { value: "", label: "All roles" },
-            ...jobs.map((label) => ({ label, value: label })),
-          ]}
-          value={job}
-          onChange={(e) => setJob(e.target.value)}
+        <ActiveFilters
+          chips={jobs.map((job) => ({
+            key: "job",
+            value: job,
+            group: "Role",
+            label: job,
+          }))}
+          onRemove={({ value }) => setJobs(jobs.filter((job) => job !== value))}
+          onClearAll={() => setJobs([])}
         />
       </div>
       <ul className="divide-y divide-glass-border">
         {people.slice(0, limit).map(({ person: p, roles }) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-3 py-2">
+          <li
+            key={p.id}
+            className="show-inset-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
+          >
             <button
               onClick={() => onSelect(p.id)}
-              className="flex min-w-[min(11rem,100%)] flex-1 items-center gap-3 text-left hover:text-accent-primary"
+              className="flex min-w-0 items-center gap-3 rounded-sm text-left only:col-span-full hover:text-accent-primary"
             >
               <div className="w-10 shrink-0">
                 <Portrait name={p.name} photo={p.photo} />
@@ -141,9 +169,17 @@ function CreditIndex({
             {p.href && (
               <Link
                 href={p.href}
-                className="text-command text-xs pointer-coarse:py-3"
+                prefetch={false}
+                aria-label={"View " + p.name + " in People"}
+                data-tooltip="View in People"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-xs text-fg-secondary hover:bg-bg-tertiary hover:text-fg-primary sm:w-auto sm:text-command-ink sm:hover:bg-transparent"
               >
-                View in People
+                <UserRound
+                  className="size-4 sm:hidden"
+                  aria-hidden
+                  strokeWidth={1.5}
+                />
+                <span className="hidden sm:inline">View in People</span>
               </Link>
             )}
           </li>
@@ -153,7 +189,9 @@ function CreditIndex({
         <p className="text-sm text-fg-secondary">No matching credits</p>
       )}
       {people.length > limit && (
-        <Button onClick={() => setLimit((n) => n + 60)}>Show more</Button>
+        <Button className="mt-4" onClick={() => setLimit((n) => n + 60)}>
+          Show more
+        </Button>
       )}
     </Dialog>
   );

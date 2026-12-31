@@ -13,6 +13,7 @@
  *   node scripts/qa/phone-audit.mjs [--base http://127.0.0.1:3410] [--strict] [route...]
  *
  * A route ending in /* is the first record its list page links to.
+ * Shows routes also check rendered insets, control sizes and cast alignment.
  *
  * Point it at a running app, such as scripts/qa/preview-local.py. Chrome comes
  * from $CHROME, else Playwright's chrome-headless-shell cache. Each run uses
@@ -38,6 +39,12 @@ const ROUTES = [
   "/publishers",
   "/recommenders",
   "/series",
+  "/shows",
+  "/shows?view=library",
+  "/shows?view=watchlist",
+  "/shows?view=diary",
+  "/shows?view=calendar",
+  "/shows?view=discover",
   "/places",
   "/provenance",
   "/locations",
@@ -49,11 +56,12 @@ const ROUTES = [
   "/library/*",
   "/publishers/*",
   "/films/*",
+  "/shows/*",
 ];
 const WIDTHS = [375, 390];
 /** The list pages: their first card should be on the first screen */
 const LISTS = new Set(
-  ROUTES.filter((r) => !r.endsWith("/*") && !["/", "/harmonize", "/settings", "/taxonomy"].includes(r)),
+  ROUTES.filter((r) => !r.endsWith("/*") && !r.startsWith("/shows") && !["/", "/harmonize", "/settings", "/taxonomy"].includes(r)),
 );
 
 const args = process.argv.slice(2);
@@ -65,6 +73,7 @@ const routes = args.length ? args : ROUTES;
 const here = dirname(fileURLToPath(import.meta.url));
 const audit = readFileSync(join(here, "overflow-audit.js"), "utf8");
 const layoutAudit = readFileSync(join(here, "layout-audit.js"), "utf8");
+const showsAudit = readFileSync(join(here, "shows-audit.js"), "utf8");
 /** "kind route element" -> the ticket that owns it */
 const known = JSON.parse(readFileSync(join(here, "layout-audit-known.json"), "utf8"));
 
@@ -170,7 +179,7 @@ const resolved = new Map();
 for (const route of routes) {
   if (!route.endsWith("/*")) continue;
   const list = route.slice(0, -2);
-  await load(base + list);
+  await load(base + (list === "/shows" ? "/shows?view=library" : list));
   let href = null;
   // Streamed lists fill in after the load event
   for (let i = 0; i < 50 && !href; i++, await sleep(200))
@@ -225,6 +234,11 @@ for (const width of WIDTHS) {
       i++
     )
       await sleep(200);
+    const shows = route.split(/[/?]/)[1] === "shows";
+    if (shows) {
+      for (let i = 0; i < 100 && await evaluate(`!!document.querySelector('[aria-label="Loading shows"]')`); i++)
+        await sleep(200);
+    }
     await evaluate("document.fonts.ready.then(() => true)");
     await sleep(500);
     const result = await evaluate(audit);
@@ -250,8 +264,11 @@ for (const width of WIDTHS) {
         `       ${o.element} (right ${o.right}px${o.fixed ? ", fixed" : ""})`,
       );
     const layout = await evaluate(layoutAudit);
+    const geometry = shows ? await evaluate(showsAudit) : null;
+    if (geometry) console.log("       Shows measured", geometry.counts);
     if (layout.firstContent) carded.add(route);
     const findings = [
+      ...(geometry?.issues ?? []).map(([kind, detail]) => ["shows", kind, detail, null]),
       ...layout.squeezed.map((f) => ["squeezed", "title", `"${f.title}": ${f.why}`, f.title]),
       ...layout.plainCommands.map((f) => ["plain", f.element, `"${f.text}" looks like its text (${f.ratio}:1, no box, underline or icon)`, f.text]),
       ...layout.drift.map((f) => ["drift", f.element, `"${f.text}" starts ${f.off}px off its column's edge in ${f.card}`, f.text]),

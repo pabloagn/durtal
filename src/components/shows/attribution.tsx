@@ -3,12 +3,12 @@ import Image from "next/image";
 /** Official unmodified wordmark from themoviedb.org/about/logos-attribution. */
 export function ShowAttribution() {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 text-xs text-fg-secondary">
+    <div className="grid items-start gap-x-4 gap-y-2 text-xs text-fg-secondary sm:grid-cols-[auto_minmax(0,1fr)]">
       <a
         href="https://www.themoviedb.org/"
         target="_blank"
         rel="noreferrer"
-        className="inline-flex min-h-6 items-center pointer-coarse:min-h-11"
+        className="inline-flex min-h-6 w-fit items-center pointer-coarse:min-h-11 sm:row-span-2"
       >
         <Image
           src="/icons/tmdb.svg"

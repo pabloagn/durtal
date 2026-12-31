@@ -1,10 +1,37 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCheck } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { CheckCheck, ListVideo } from "lucide-react";
+import { Button, buttonClass } from "@/components/ui/button";
 import type { Hit, Show } from "@/lib/shows/types";
 import { useShows } from "./provider";
+import { showHref } from "./common";
+
+const cardAction = "relative z-20 w-full border border-glass-border";
+
+export function EpisodeLink({
+  show,
+  inCard = false,
+}: {
+  show: Show;
+  inCard?: boolean;
+}) {
+  return (
+    <Link
+      href={showHref(show) + "#episodes"}
+      prefetch={false}
+      aria-label={inCard ? "Episodes of " + show.title : undefined}
+      className={
+        buttonClass("ghost", inCard ? "sm" : "md") +
+        (inCard ? " " + cardAction : "")
+      }
+    >
+      {inCard && <ListVideo strokeWidth={1.5} />}
+      Episodes
+    </Link>
+  );
+}
 
 export function WatchAll({
   hit,
@@ -26,7 +53,9 @@ export function WatchAll({
       (saved.count === saved.aired &&
         !["paused", "dropped"].includes(saved.statusLabel)))
   )
-    return null;
+    return inCard && saved.seasons.length ? (
+      <EpisodeLink show={saved} inCard />
+    ) : null;
   const label = saved?.archived
     ? "Restore and mark watched"
     : "Mark show watched";
@@ -57,9 +86,7 @@ export function WatchAll({
         " all aired episodes watched"
       }
       onClick={watch}
-      className={
-        inCard ? "relative z-20 w-full border border-glass-border" : undefined
-      }
+      className={inCard ? cardAction : undefined}
     >
       <CheckCheck strokeWidth={1.5} />
       {compact ? "Mark watched" : label}

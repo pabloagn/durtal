@@ -57,7 +57,7 @@ export function SearchField({
           </button>
         ) : (
           <Search
-            className="mr-2 size-4 text-fg-secondary"
+            className="mr-1 size-4 text-fg-secondary pointer-coarse:mr-3.5"
             strokeWidth={1.5}
             aria-hidden
           />
@@ -143,7 +143,7 @@ export function Discover({
               ? "People search is unavailable."
               : "Show search is unavailable."}
           </span>
-          <Button size="sm" variant="ghost" onClick={retry}>
+          <Button size="sm" onClick={retry}>
             Try again
           </Button>
         </div>
@@ -164,7 +164,7 @@ export function Discover({
       {error ? (
         <LoadError error={error} retry={retry} />
       ) : !data ? (
-        <LoadingShows />
+        <LoadingShows view="results" />
       ) : (
         <>
           {matches.length ? (
@@ -180,19 +180,21 @@ export function Discover({
             />
           ) : null}
           {(data.pages > 1 || page > 1) && (
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-fg-secondary">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-xs text-fg-secondary">
               <Button
                 size="sm"
+                className="justify-self-end"
                 disabled={page === 1}
                 onClick={() => setPage(page - 1)}
               >
                 Previous
               </Button>
-              <span>
+              <span className="tabular-nums">
                 {page} / {data.pages}
               </span>
               <Button
                 size="sm"
+                className="justify-self-start"
                 disabled={page >= data.pages || page >= 500}
                 onClick={() => setPage(page + 1)}
               >

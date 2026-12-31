@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { AlertCircle, Check, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -9,12 +10,19 @@ import { ProgressBar } from "@/components/shared/progress-bar";
 import { FavouriteToggle } from "@/components/shared/favourite-toggle";
 import { FadeImage } from "@/components/shared/fade-image";
 import { SkeletonBlock } from "@/components/shared/skeleton";
+import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
+import { ActiveFilters } from "@/components/shared/active-filters";
+import {
+  FilterDropdown,
+  type FilterGroup,
+} from "@/components/shared/filter-dropdown";
 import { Monogram } from "@/components/shared/no-photo";
 import { formatMarkDate } from "@/components/books/mark-toggle";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { showImage } from "@/lib/shows/image";
 import { artworkStyle } from "@/lib/shows/artwork";
 import type { Hit, Show, ShowEpisode } from "@/lib/shows/types";
+import type { ShowFilters } from "@/lib/shows/library-filters";
 import { useShows } from "./provider";
 
 export { statusLabels as labels } from "@/lib/shows/library-filters";
@@ -32,6 +40,111 @@ export const displayDate = (date: string | null) =>
 export { currentEvents } from "@/lib/shows/progress";
 export function titleFor(e: ShowEpisode, hide: boolean) {
   return hide ? (e.season === 0 ? "Special " : "Episode ") + e.number : e.title;
+}
+
+// Use the same checkbox panel and removable chips in all three views.
+// The library has enough groups to need a rail alongside its options.
+export function ShowFilterBar({
+  label,
+  groups,
+  filters,
+  onChange,
+  children,
+  sections,
+}: {
+  label: string;
+  groups: FilterGroup[];
+  filters: ShowFilters;
+  onChange: (next: ShowFilters) => void;
+  children: ReactNode;
+  sections?: string[];
+}) {
+  const chips = groups.flatMap(({ key, label, options }) =>
+    options
+      .filter((option) => filters[key]?.includes(option.value))
+      .map(({ value, label: name }) => ({
+        key,
+        group: label,
+        value,
+        label: name,
+      })),
+  );
+  const change = (key: string, values: string[]) =>
+    onChange({ ...filters, [key]: values });
+  const clear = () => onChange({});
+  return (
+    <div className="@container">
+      <div
+        role="group"
+        aria-label={label}
+        data-show-controls=""
+        className={
+          "grid items-center gap-2 @min-[34rem]:gap-3 " +
+          (sections
+            ? "grid-cols-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem]"
+            : "grid-cols-[minmax(0,1fr)_7rem]")
+        }
+      >
+        {children}
+        <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[26rem] [&_.glass_label]:[overflow-wrap:anywhere] [&_.glass>div.max-h-96]:max-h-[min(24rem,55dvh)]">
+          <FilterDropdown
+            groups={groups}
+            sections={sections}
+            activeFilters={filters}
+            onFilterChange={change}
+            onClearAll={clear}
+          />
+        </div>
+      </div>
+      <ActiveFilters
+        chips={chips}
+        onRemove={({ key, value }) =>
+          change(
+            key,
+            filters[key].filter((item) => item !== value),
+          )
+        }
+        onClearAll={clear}
+      />
+    </div>
+  );
+}
+
+export function EpisodeList({ children }: { children: ReactNode }) {
+  return (
+    <ul className="divide-y divide-glass-border rounded-sm border border-glass-border">
+      {children}
+    </ul>
+  );
+}
+
+export function EpisodeListItem({
+  show,
+  episode,
+  children,
+}: {
+  show: Show;
+  episode: ShowEpisode;
+  children: ReactNode;
+}) {
+  return (
+    <li className="first:rounded-t-sm last:rounded-b-sm">
+      <Link
+        href={
+          showHref(show) +
+          "?episode=" +
+          encodeURIComponent(episode.id) +
+          "#episodes"
+        }
+        className="show-inset-row flex items-center gap-3 rounded-[inherit] bg-bg-secondary hover:bg-bg-tertiary focus-visible:bg-bg-tertiary sm:gap-4"
+      >
+        <div className="w-11 shrink-0 overflow-hidden rounded-sm">
+          <Poster hit={show} />
+        </div>
+        {children}
+      </Link>
+    </li>
+  );
 }
 
 // The URL identifies the result, so a late response cannot replace a newer query.
@@ -76,15 +189,42 @@ export function useLookup<T>(url: string | null, delay = 0) {
     },
   };
 }
-export function LoadingShows() {
+type LoadingView =
+  | "library"
+  | "watchlist"
+  | "calendar"
+  | "diary"
+  | "next"
+  | "discover"
+  | "results"
+  | "detail";
+
+export function LoadingShows({ view = "detail" }: { view?: LoadingView }) {
+  const list = view === "calendar" || view === "diary";
   return (
     <div role="status" aria-label="Loading shows" className="space-y-6">
-      <SkeletonBlock className="h-64 w-full" />
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {[1, 2, 3, 4].map((i) => (
-          <SkeletonBlock key={i} className="aspect-[2/3]" />
-        ))}
-      </div>
+      {view === "next" || view === "detail" ? (
+        <SkeletonBlock
+          className={view === "next" ? "h-80" : "h-[clamp(10rem,28vw,21rem)]"}
+        />
+      ) : view !== "results" ? (
+        <SkeletonBlock
+          className={"h-8 pointer-coarse:h-11 " + (list ? "sm:w-56" : "")}
+        />
+      ) : null}
+      {list ? (
+        <div className="space-y-2">
+          {[1, 2, 3, 4].map((i) => (
+            <SkeletonBlock key={i} className="h-22" />
+          ))}
+        </div>
+      ) : (
+        <PhonePairGrid>
+          {[1, 2, 3, 4].map((i) => (
+            <SkeletonBlock key={i} className="aspect-[2/3]" />
+          ))}
+        </PhonePairGrid>
+      )}
     </div>
   );
 }

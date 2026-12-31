@@ -222,7 +222,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
               )}
             </DetailTitleRow>
             {subtitle && (
-              <p className="text-xs leading-relaxed text-fg-secondary">
+              <p className="text-xs leading-relaxed text-fg-secondary [overflow-wrap:anywhere]">
                 {subtitle}
               </p>
             )}
@@ -254,7 +254,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
                 href={data.trailer}
                 target="_blank"
                 rel="noreferrer"
-                className={buttonClass("ghost")}
+                className={buttonClass()}
               >
                 <Play strokeWidth={1.5} />
                 Trailer
@@ -404,7 +404,7 @@ function Tracking({ show, onReview }: { show: Show; onReview: () => void }) {
   return (
     <section aria-label="Your progress" className="space-y-4">
       <div className="rounded-sm border border-glass-border bg-bg-secondary p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 not-last:mb-3">
           <div>
             <p className="type-caption">
               {next
@@ -428,7 +428,7 @@ function Tracking({ show, onReview }: { show: Show; onReview: () => void }) {
         </div>
         <Progress show={show} />
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <RatingInput
           value={show.rating}
           size={16}
@@ -489,7 +489,10 @@ function ShowRecord({
         <RecordGroup
           title="In your library"
           action={
-            <button className="text-command text-xs" onClick={organise}>
+            <button
+              className="touch-hit text-command text-xs"
+              onClick={organise}
+            >
               Edit
             </button>
           }
@@ -501,7 +504,7 @@ function ShowRecord({
                   {lists.map((c) => (
                     <Link
                       key={c.id}
-                      className="row-chip"
+                      className="row-chip show-chip"
                       href={
                         "/shows?view=library&list=" +
                         encodeURIComponent("collection:" + c.id)
@@ -519,7 +522,7 @@ function ShowRecord({
                   {show.tags.map((t) => (
                     <Link
                       key={t}
-                      className="row-chip"
+                      className="row-chip show-chip"
                       href={
                         "/shows?view=library&list=" +
                         encodeURIComponent("tag:" + t)
@@ -555,7 +558,7 @@ function ShowRecord({
         </RecordFields>
       </RecordGroup>
       <RecordGroup title="Links">
-        <div className="flex flex-wrap gap-3 text-xs">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
           {[
             ["TMDB", "https://www.themoviedb.org/tv/" + data.id],
             ["IMDb", data.imdb],
@@ -564,7 +567,7 @@ function ShowRecord({
             ([label, href]) =>
               href && (
                 <a
-                  className="text-command inline-flex items-center gap-1"
+                  className="text-command-ink inline-flex items-center gap-1 pointer-coarse:min-h-11"
                   key={label}
                   href={href}
                   target="_blank"

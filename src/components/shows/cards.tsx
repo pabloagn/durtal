@@ -8,6 +8,7 @@ import { CardHeading } from "@/components/shared/card-heading";
 import { RatingStars } from "@/components/shared/rating";
 import { FadeImage } from "@/components/shared/fade-image";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
+import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import {
   COVER_CHIP,
   COVER_CHIP_ICON,
@@ -29,7 +30,7 @@ import {
   titleFor,
 } from "./common";
 import { useShows } from "./provider";
-import { WatchAll } from "./watch-all";
+import { EpisodeLink, WatchAll } from "./watch-all";
 
 export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
   const inLibrary = saved && !saved.archived;
@@ -69,10 +70,10 @@ export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
           }
           action={inLibrary ? <Star show={saved} /> : undefined}
         />
-        <div className="flex flex-col items-start gap-1">
+        <div className="flex flex-col items-start gap-2">
           {inLibrary ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-micro text-fg-secondary">
+              <span className="font-mono text-micro text-fg-secondary [overflow-wrap:anywhere]">
                 {saved.aired ? saved.count + " / " + saved.aired : saved.status}
               </span>
               {saved.rating && <RatingStars value={saved.rating} />}
@@ -135,6 +136,11 @@ export function NextCard({
     settings.spoilers && !show.log.events.some((e) => e.episodeId === next.id);
   const still = !hide && next.still;
   const src = showImage(still || show.backdrop || show.poster, "wide");
+  const fallback = lead ? null : (
+    <span className={"absolute inset-0 " + COVER_BLANK}>
+      <CoverLetter title={show.title} />
+    </span>
+  );
   const style = still
     ? { objectPosition: "center 34%" }
     : show.backdrop
@@ -144,7 +150,7 @@ export function NextCard({
     <article
       className={
         "relative isolate flex min-w-0 flex-col overflow-hidden rounded-sm border border-glass-border bg-bg-secondary " +
-        (lead ? "min-h-72 justify-end sm:min-h-80" : "")
+        (lead && src ? "min-h-72 justify-end sm:min-h-80" : "")
       }
     >
       <div
@@ -154,24 +160,27 @@ export function NextCard({
             : "relative aspect-video overflow-hidden bg-bg-tertiary"
         }
       >
-        {src && (
+        {src ? (
           <FadeImage
             src={src}
             alt=""
-            fallback={null}
+            fallback={fallback}
             loading={lead ? "eager" : "lazy"}
             className="absolute inset-0 h-full w-full object-cover"
             style={style}
           />
+        ) : (
+          fallback
         )}
         {lead && (
-          <div className="absolute inset-0 bg-linear-to-t from-bg-primary via-bg-primary/85 to-transparent sm:bg-linear-to-r sm:from-bg-primary sm:via-bg-primary/80 sm:to-transparent" />
+          <div className="absolute inset-0 bg-linear-to-t from-bg-primary via-bg-primary/95 via-65% to-transparent min-[900px]:bg-linear-to-r min-[900px]:via-bg-primary/85 min-[900px]:via-50%" />
         )}
       </div>
       <div
         className={
           lead
-            ? "mt-24 w-full max-w-lg space-y-4 p-5 sm:mt-0 sm:p-8"
+            ? "w-full max-w-lg space-y-4 p-4 sm:p-8" +
+              (src ? " mt-24 min-[900px]:mt-0" : "")
             : "flex flex-1 flex-col gap-3 p-4"
         }
       >
@@ -194,7 +203,7 @@ export function NextCard({
               {show.title}
             </Link>
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-fg-primary">
+          <p className="mt-1 text-xs leading-relaxed text-fg-primary [overflow-wrap:anywhere]">
             <span className="font-mono">{code(next)}</span>
             {!hide && next.title && " · " + titleFor(next, false)}
             {next.runtime ? " · " + next.runtime + " min" : ""}
@@ -202,13 +211,9 @@ export function NextCard({
         </div>
         <div className="mt-auto space-y-4">
           <Progress show={show} />
-          <div className="relative z-10 flex w-fit flex-wrap items-center gap-2">
+          <div className="relative z-10 flex w-fit max-w-full flex-wrap items-center gap-2 max-[374px]:w-full max-[374px]:[&>*]:w-full">
             <WatchNext show={show} />
-            {lead && (
-              <Link href={showHref(show)} className="row-chip">
-                Episodes
-              </Link>
-            )}
+            {lead && <EpisodeLink show={show} />}
           </div>
         </div>
       </div>

@@ -141,6 +141,23 @@ it("opens on the next regular season, reveals unviewed thumbnails locally and hi
   expect(host.textContent).toContain("Mark episodes watched");
 });
 
+it("keeps each thumbnail and its action inside one inset row, including upcoming episodes", () => {
+  const show = tracked();
+  show.episodes = [
+    ...show.episodes,
+    { ...show.episodes[0], number: 3, id: "future", airDate: "2099-10-01" },
+  ];
+  act(() => root.render(createElement(Episodes, { show })));
+  const rows = host.querySelectorAll("#episodes ol > li");
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expect(row.classList.contains("show-inset-row")).toBe(true);
+    expect(row.firstElementChild?.getAttribute("aria-label")).toMatch(/^View /);
+  }
+  expect(rows[0].querySelector("button[aria-pressed]")).toBeTruthy();
+  expect(rows[2].querySelector("button[aria-pressed]")).toBeNull();
+});
+
 it("keeps thumbnails visible when the user has switched spoiler protection off", () => {
   settings.spoilers = false;
   const show = tracked();

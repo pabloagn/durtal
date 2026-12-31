@@ -2,7 +2,6 @@
 import { useState, useRef } from "react";
 import { Download, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SectionHeading } from "@/components/shared/section-heading";
 import { countLabel } from "@/lib/utils/format";
 import { downloadBlob } from "@/lib/utils/download-blob";
 import {
@@ -84,14 +83,14 @@ export function ShowTransfer() {
     }
   }
   return (
-    <section className="space-y-3">
-      <SectionHeading title="Your data" />
-      <p className="type-caption">
+    <section className="@container space-y-2">
+      <h3 className="type-group-title">Your data</h3>
+      <p className="text-xs text-fg-secondary">
         A backup includes your reviews, lists, artwork choices and viewing
         history. Restoring adds missing shows using TMDB and keeps existing
         shows intact.
       </p>
-      <div className="flex flex-wrap gap-2">
+      <div className="grid gap-2 pt-1 @min-[21rem]:grid-cols-3">
         <Button
           size="sm"
           disabled={running || !shows.length}
@@ -129,39 +128,45 @@ export function ShowTransfer() {
         />
       </div>
       <details>
-        <summary className="cursor-pointer text-xs text-fg-secondary">
+        <summary className="cursor-pointer py-1 text-xs text-fg-secondary hover:text-fg-primary pointer-coarse:py-3">
           Importing from another tracker
         </summary>
-        <p className="type-caption mt-2">
+        <p className="mt-1 text-xs text-fg-secondary">
           Add each show first, then choose a CSV or TSV with columns for show or
           tmdb_id, season, episode and optionally watched_on (YYYY-MM-DD). Leave
           unknown dates blank. Ambiguous titles are skipped.
         </p>
       </details>
       {plan && !running && (
-        <div className="space-y-2 text-sm">
-          <p>
-            {countLabel(plan.steps.length, "show")} ·{" "}
-            {countLabel(plan.viewings, "viewing")} · {plan.skipped} already
-            saved · {plan.unmatched} unmatched
+        <div className="space-y-3 rounded-sm border border-glass-border bg-bg-primary/80 p-3 text-xs">
+          <p className="grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums @min-[29rem]:grid-cols-[repeat(4,auto)]">
+            <span>{countLabel(plan.steps.length, "show")}</span>
+            <span>{countLabel(plan.viewings, "viewing")}</span>
+            <span>{plan.skipped} already saved</span>
+            <span>{plan.unmatched} unmatched</span>
           </p>
-          <p className="type-caption line-clamp-3">
-            {plan.steps.map((step) => step.title).join(" · ")}
-          </p>
-          <div className="flex gap-2">
+          {plan.steps.length > 0 && (
+            <p className="max-h-32 overflow-y-auto text-fg-secondary [overflow-wrap:anywhere]">
+              {plan.steps.map((step) => step.title).join(" · ")}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" onClick={() => setPlan(null)}>
+              Cancel
+            </Button>
             {plan.steps.length > 0 && (
               <Button variant="primary" disabled={busy} onClick={apply}>
                 Confirm import
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setPlan(null)}>
-              Cancel
-            </Button>
           </div>
         </div>
       )}
       {status && (
-        <p className="type-caption" role="status">
+        <p
+          className="rounded-sm border border-glass-border p-3 text-xs [overflow-wrap:anywhere]"
+          role="status"
+        >
           {status}
         </p>
       )}
