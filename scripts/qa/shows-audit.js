@@ -2,7 +2,7 @@
 // boxes rather than class names. Return only counts and geometry, never titles.
 (() => {
   const issues = [];
-  const counts = { rows: 0, episodes: 0, controls: 0, portraits: 0, dialogs: 0 };
+  const counts = { rows: 0, episodes: 0, controls: 0, portraits: 0, dialogs: 0, links: 0, cards: 0 };
   const box = (el) => el.getBoundingClientRect();
   const visible = (el) => box(el).width > 0 && box(el).height > 0;
   const all = (selector, scope = document) => [...scope.querySelectorAll(selector)].filter(visible);
@@ -43,10 +43,38 @@
   // Include unmarked toolbars on the Shows tabs. The old Diary row had
   // no data-show-controls, so its compact year select went unchecked.
   const tabs = document.querySelector('nav[aria-label="Shows"]')?.closest("main");
+  for (const bar of all('nav[aria-label="Shows"], nav[aria-label="Show sections"], [role="radiogroup"][aria-label="Season"]')) {
+    const links = all('a, [role="radio"]', bar);
+    counts.links += links.length;
+    for (const link of links) {
+      const field = box(link);
+      const first = box(links[0]);
+      if (!near(first.top, field.top) || !near(first.height, field.height) || field.height < (coarse ? 44 : 32))
+        report("navigation row", [first.top, field.top, first.height, field.height]);
+      if (link.scrollWidth > link.clientWidth + 1)
+        report("navigation clipping", [link.clientWidth, link.scrollWidth]);
+    }
+  }
+  for (const grid of all('[data-focus-list="shows"]')) {
+    const rows = new Map();
+    for (const card of all(":scope > article", grid)) {
+      const bounds = box(card);
+      const cover = card.querySelector(".card-cover");
+      if (!cover) continue;
+      counts.cards++;
+      const art = box(cover);
+      const first = rows.get(bounds.top);
+      if (first && (!near(first.art.bottom, art.bottom) || !near(first.bounds.bottom, bounds.bottom)))
+        report("poster and card bottoms", [first.art.bottom, art.bottom, first.bounds.bottom, bounds.bottom]);
+      rows.set(bounds.top, { bounds, art });
+      if (card.scrollWidth > card.clientWidth + 1)
+        report("card overflow", [card.clientWidth, card.scrollWidth]);
+    }
+  }
   const groups = new Map();
   const controls = [
     "input[type=search]", "[role=combobox]", "[data-sort-direction]", "[data-list-focus=filters]",
-    '[role=radiogroup][aria-label="Discover shows"]',
+    '[role=radiogroup][aria-label="Discover shows"]', '[data-show-controls] [data-catalogue-view]',
   ].join(", ");
   for (const field of all(controls)) {
     const group = field.closest("[data-show-controls]") ?? (tabs?.contains(field) ? tabs : null);
@@ -79,10 +107,10 @@
     }
   }
   for (const shelf of all("main .snap-x")) {
-    const cards = all(":scope > button[data-tooltip]:has(.grayscale)", shelf);
+    const cards = all(":scope > button[data-tooltip]:has([data-show-portrait])", shelf);
     counts.portraits += cards.length;
     for (const card of cards.slice(1)) {
-      for (const selector of [".grayscale", ":scope > span:first-of-type", ":scope > span:nth-of-type(2)"]) {
+      for (const selector of ["[data-show-portrait]", ":scope > span:first-of-type", ":scope > span:nth-of-type(2)"]) {
         const first = cards[0].querySelector(selector);
         const next = card.querySelector(selector);
         if (!first || !next) continue;

@@ -105,6 +105,7 @@ const marks = { favourite: "Favourites", anathema: "Anathema" };
 const filterNames = {
   status: "Status",
   genre: "Genre",
+  credit: "People",
   mark: "Mark",
   collection: "List",
   tag: "Tag",
@@ -116,6 +117,8 @@ const filterNames = {
   decade: "Decade",
   premiere: "Premiere year",
   network: "Network",
+  company: "Production company",
+  streaming: "Streaming",
   language: "Original language",
   spoken: "Spoken language",
   country: "Country",
@@ -131,6 +134,7 @@ const sections: Partial<Record<ShowFilterKey, string>> = {
   seasons: "Series",
   seriesType: "Series",
   broadcast: "Series",
+  company: "Series",
   language: "Origin",
   spoken: "Origin",
   country: "Origin",
@@ -143,6 +147,7 @@ export function showFilterHref(key: ShowFilterKey, value: string) {
 }
 
 export function showFilterLabel(key: ShowFilterKey, value: string) {
+  if (key === "streaming") return value.replace(/^([A-Z]{2}):(.+)$/, "$2 · $1");
   return key === "language" || key === "spoken"
     ? languageName(value) || value
     : value;
@@ -157,7 +162,7 @@ export function spokenLanguages(show: ShowData) {
   ];
 }
 
-function values(s: Show, key: ShowFilterKey) {
+function values(s: Show, key: ShowFilterKey, region?: string) {
   switch (key) {
     case "status":
       return [s.archived ? "archived" : s.statusLabel];
@@ -173,6 +178,20 @@ function values(s: Show, key: ShowFilterKey) {
       return s.tags;
     case "network":
       return s.networks;
+    case "company":
+      return s.productionCompanies ?? [];
+    case "credit":
+      return s.credits.map((credit) => String(credit.id));
+    case "streaming": {
+      const regions = region
+        ? [region]
+        : Object.keys(s.streaming ?? s.providers ?? {});
+      return regions.flatMap((code) =>
+        (s.streaming?.[code] ?? s.providers?.[code]?.stream ?? []).map(
+          (name) => code + ":" + name,
+        ),
+      );
+    }
     case "score":
     case "votes":
       return [audienceBand(key, s)];
@@ -224,20 +243,96 @@ export function writeFilters(params: URLSearchParams, filters: ShowFilters) {
   }
 }
 
+// A library can have tens of thousands of credited people. Only index them
+// when the People facet is opened or a saved filter needs a display name.
+type Option = { value: string; label: string; count: number };
+type Group = {
+  key: ShowFilterKey;
+  label: string;
+  section: string;
+  options: Option[];
+};
+const peopleIndexes = new WeakMap<Show[], Map<boolean, Option[]>>();
+function peopleOptions(shows: Show[], archived: boolean) {
+  const indexes = peopleIndexes.get(shows) ?? new Map<boolean, Option[]>();
+  const cached = indexes.get(archived);
+  if (cached) return cached;
+  const options = new Map<number, Option>();
+  const byName = new Map<string, number>();
+  const examples = new Map<number, string>();
+  for (const show of shows) {
+    if (show.archived && !archived) continue;
+    const counted = new Set<number>();
+    for (const { id, name, job } of show.credits) {
+      if (counted.has(id)) continue;
+      counted.add(id);
+      const option = options.get(id);
+      if (option) option.count++;
+      else {
+        options.set(id, { value: String(id), label: name, count: 1 });
+        byName.set(name, (byName.get(name) ?? 0) + 1);
+        examples.set(id, job + " · " + show.title);
+      }
+    }
+  }
+  // A name alone is ambiguous. Only namesakes need the extra context.
+  for (const [id, option] of options) {
+    if ((byName.get(option.label) ?? 0) > 1)
+      option.label += " · " + examples.get(id);
+  }
+  const sorted = [...options.values()].sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+  );
+  indexes.set(archived, sorted);
+  peopleIndexes.set(shows, indexes);
+  return sorted;
+}
+
 // Count shows once per option. Keep choices available while other groups narrow the results.
 export function showGroups(
   shows: Show[],
   collections: ShowLibrary["collections"],
   watchlist: boolean,
   filters: ShowFilters,
+  region = "MX",
 ) {
   const names: Partial<Record<ShowFilterKey, Record<string, string>>> = {
     status: { ...statusLabels, archived: "Removed" },
     mark: marks,
     collection: Object.fromEntries(collections.map((c) => [c.id, c.name])),
   };
-  return keys.flatMap((key) => {
+  return keys.flatMap<Group>((key) => {
     if (watchlist && key === "status") return [];
+    if (key === "credit") {
+      if (!filters.credit?.length && !shows.some((show) => show.credits.length))
+        return [];
+      return [
+        {
+          key,
+          label: filterNames.credit,
+          section: filterNames.credit,
+          get options() {
+            const all = peopleOptions(
+              shows,
+              !!filters.status?.includes("archived"),
+            );
+            const missing = filters.credit?.filter(
+              (id) => !all.some((o) => o.value === id),
+            );
+            return missing?.length
+              ? [
+                  ...all,
+                  ...missing.map((value) => ({
+                    value,
+                    label: "Unavailable person",
+                    count: 0,
+                  })),
+                ]
+              : all;
+          },
+        },
+      ];
+    }
     const counts = new Map<string, number>();
     for (const value of Object.keys(names[key] ?? {})) counts.set(value, 0);
     for (const show of shows) {
@@ -247,7 +342,16 @@ export function showGroups(
         !filters.status?.includes("archived")
       )
         continue;
-      for (const value of new Set(values(show, key)))
+      const items = values(show, key, region);
+      // A link can refer to a different region than the current preference.
+      if (key === "streaming") {
+        for (const value of filters.streaming ?? []) {
+          const code = value.slice(0, 2);
+          if (code !== region && values(show, key, code).includes(value))
+            items.push(value);
+        }
+      }
+      for (const value of new Set(items))
         counts.set(value, (counts.get(value) ?? 0) + 1);
     }
     for (const value of filters[key] ?? [])
@@ -316,6 +420,7 @@ export function filterShows(
         show.originalTitle,
         show.year,
         ...show.networks,
+        ...(show.productionCompanies ?? []),
         ...show.countries,
         languageName(show.originalLanguage),
         show.seriesType,

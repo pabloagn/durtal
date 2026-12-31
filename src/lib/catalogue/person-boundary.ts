@@ -6,6 +6,8 @@ import type { WorkKind } from "./kinds";
 /** Keep manually assigned domains. A TMDB link may outlive its last active credit. */
 export const visiblePersonDomain = sql`(pd.kind <> 'show'
   or not exists (select 1 from show_people sp where sp.person_id = pd.person_id)
+  or exists (select 1 from catalogue_identifiers ci where ci.person_id=pd.person_id
+    and ci.entity_kind='person' and ci.provider='tmdb')
   or exists (select 1 from work_credits wc join show_details sd on sd.work_id = wc.work_id
     where wc.person_id = pd.person_id and not sd.archived))`;
 

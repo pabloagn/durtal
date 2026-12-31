@@ -14,7 +14,7 @@ import { curationQueries } from "@/lib/catalogue/curation-store";
 import { assertSql } from "@/lib/harmonization/store";
 import { slugify } from "@/lib/utils/slugify";
 import { todayLocal } from "@/lib/utils/date";
-import { creditStatements } from "./people";
+import { creditStatements, withPeople } from "./people";
 import { fetchShow } from "./provider";
 import {
   change,
@@ -27,7 +27,7 @@ import {
 import type { Personal, Show, ShowData, ShowLibrary } from "./types";
 
 type Db = typeof db;
-function selectShows(d: Db, id?: number, detail = 0) {
+function selectShows(d: Db, id?: number) {
   return d
     .select({
       workId: works.id,
@@ -47,10 +47,18 @@ function selectShows(d: Db, id?: number, detail = 0) {
       data: sql<ShowData>`(
         select jsonb_strip_nulls(jsonb_build_object(
           'votes', vote_count, 'popularity', popularity, 'firstAir', first_air_date,
-          'originalLanguage', original_language, 'seriesType', type
+          'originalLanguage', original_language, 'seriesType', type,
+          'tagline', nullif(btrim(tagline), ''),
+          'productionCompanies', (
+            select jsonb_agg(distinct btrim(c->>'name'))
+            from jsonb_array_elements(case when jsonb_typeof(production_companies) = 'array'
+              then production_companies else '[]'::jsonb end) c
+            where nullif(btrim(c->>'name'), '') is not null
+          )
         ))
         from jsonb_to_record(${showDetails.data} #> '{extra,details}') as details(
-          vote_count jsonb, popularity jsonb, first_air_date text, original_language text, type text
+          vote_count jsonb, popularity jsonb, first_air_date text, original_language text, type text,
+          tagline text, production_companies jsonb
         )
       ) || (${showDetails.data} - 'extra')`,
       tags: sql<
@@ -59,9 +67,6 @@ function selectShows(d: Db, id?: number, detail = 0) {
       collectionIds: sql<
         string[]
       >`coalesce((select json_agg(c.collection_id) from collection_works c where c.work_id=${works.id}),'[]'::json)`,
-      links: sql<
-        Record<string, string>
-      >`case when ${showDetails.tmdbId} = ${detail} then (select json_object_agg(sp.tmdb_id::text,coalesce(a.slug,a.id::text)) from show_people sp join authors a on a.id=sp.person_id where exists(select 1 from work_credits wc where wc.work_id=${works.id} and wc.person_id=sp.person_id)) end`,
     })
     .from(showDetails)
     .innerJoin(works, eq(showDetails.workId, works.id))
@@ -73,15 +78,11 @@ function selectShows(d: Db, id?: number, detail = 0) {
 type Row = Awaited<ReturnType<typeof selectShows>>[number];
 
 function present(row: Row, today: string, full: boolean): Show {
-  const { personal, links, data, ...fields } = row;
+  const { personal, data, ...fields } = row;
   const { log, quickUndo: _quickUndo, ...fieldsOfViewer } = personal;
   const projected = measure(data, personal, today);
   const credits = full
-    ? data.credits.map((c) =>
-        links?.[c.id]
-          ? { ...c, href: "/people/" + encodeURIComponent(links[c.id]) }
-          : c,
-      )
+    ? data.credits
     : data.credits.map(({ id, name, job, episodes }) => ({
         id,
         name,
@@ -112,6 +113,11 @@ function present(row: Row, today: string, full: boolean): Show {
     credits,
     log: { ...log, showRating: row.rating },
     regions: Object.keys(data.providers),
+    streaming: Object.fromEntries(
+      Object.entries(data.providers)
+        .filter(([, offer]) => offer.stream.length)
+        .map(([region, offer]) => [region, offer.stream]),
+    ),
     defaultPoster: data.poster,
     defaultBackdrop: data.backdrop,
     customPoster: personal.poster,
@@ -131,15 +137,18 @@ export async function library(
   const [shows, lists] = await readTogether(
     (d) =>
       [
-        selectShows(d, only, detail),
+        selectShows(d, only),
         d
           .select({ id: collections.id, name: collections.name })
           .from(collections)
           .orderBy(collections.name),
       ] as const,
   );
+  const presented = shows.map((row) => present(row, today, row.data.id === detail));
+  const full = presented.find((show) => show.id === detail);
+  if (full) full.credits = await withPeople(full.credits);
   return {
-    shows: shows.map((row) => present(row, today, row.data.id === detail)),
+    shows: presented,
     collections: lists,
     today,
   };

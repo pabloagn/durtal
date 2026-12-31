@@ -38,6 +38,8 @@ interface AuthorDetailHeaderProps {
   countryCode?: string | null;
   lifeDates?: string | null;
   posterUrl?: string | null;
+  posterFullUrl?: string | null;
+  tmdbPersonId?: number;
   posterCrop?: PosterCrop | null;
   workCount: number;
   isFavourite: boolean;
@@ -54,6 +56,8 @@ export function AuthorDetailHeader({
   countryCode,
   lifeDates,
   posterUrl,
+  posterFullUrl,
+  tmdbPersonId,
   posterCrop,
   isFavourite,
 }: AuthorDetailHeaderProps) {
@@ -127,40 +131,52 @@ export function AuthorDetailHeader({
   return (
     <>
       <div className="mb-8 flex flex-col gap-6 sm:flex-row sm:gap-8">
-        {posterUrl && posterUrl !== failedPortrait ? (
-          <ProtectedImageWrapper
-            className="h-64 w-48 flex-shrink-0 overflow-hidden rounded-sm bg-bg-tertiary cursor-pointer"
-          >
-            <div
-              className="relative h-full w-full focus-visible:-outline-offset-1"
-              onClick={() => setLightboxOpen(true)}
-              role="button"
-              aria-label={`View full image: ${name} portrait`}
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setLightboxOpen(true);
-                }
-              }}
+        <div className="relative h-64 w-48 shrink-0">
+          {posterUrl && posterUrl !== failedPortrait ? (
+            <ProtectedImageWrapper
+              className="h-64 w-48 flex-shrink-0 overflow-hidden rounded-sm bg-bg-tertiary cursor-pointer"
             >
-              <picture>
-                <CoarseImageSource src={posterUrl} />
-                <FadeImage
-                  src={posterUrl}
-                  alt={`${name} portrait`}
-                  className="protected-image absolute inset-0 h-full w-full object-cover hover:scale-[1.03]"
-                  style={mediaImageStyle(posterCrop)}
-                  onError={() => setFailedPortrait(posterUrl)}
-                />
-              </picture>
+              <div
+                className="relative h-full w-full focus-visible:-outline-offset-1"
+                onClick={() => setLightboxOpen(true)}
+                role="button"
+                aria-label={`View full image: ${name} portrait`}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setLightboxOpen(true);
+                  }
+                }}
+              >
+                <picture>
+                  <CoarseImageSource src={posterUrl} />
+                  <FadeImage
+                    src={posterUrl}
+                    alt={`${name} portrait`}
+                    className="protected-image absolute inset-0 h-full w-full object-cover hover:scale-[1.03]"
+                    style={mediaImageStyle(posterCrop)}
+                    onError={() => setFailedPortrait(posterUrl)}
+                  />
+                </picture>
+              </div>
+            </ProtectedImageWrapper>
+          ) : (
+            <div className="relative h-64 w-48 flex-shrink-0 overflow-hidden rounded-sm bg-bg-tertiary">
+              <Monogram name={name} />
             </div>
-          </ProtectedImageWrapper>
-        ) : (
-          <div className="relative h-64 w-48 flex-shrink-0 overflow-hidden rounded-sm bg-bg-tertiary">
-            <Monogram name={name} />
-          </div>
-        )}
+          )}
+
+          <button
+            type="button"
+            aria-label="Edit portrait and background"
+            data-tooltip="Edit portrait and background"
+            onClick={() => setMediaOpen(true)}
+            className="absolute right-2 top-2 inline-flex size-9 items-center justify-center rounded-sm bg-black/75 text-white/90 hover:bg-black/90 pointer-coarse:size-11"
+          >
+            <ImageIcon className="size-4" aria-hidden strokeWidth={1.5} />
+          </button>
+        </div>
 
         <div className="min-w-0 flex-1">
           <DetailTitleRow title={name} controls="wide">
@@ -217,6 +233,7 @@ export function AuthorDetailHeader({
         open={mediaOpen}
         onClose={() => setMediaOpen(false)}
         entityType="author"
+        tmdbPersonId={tmdbPersonId}
         entityId={authorId}
         title={name}
       />
@@ -237,7 +254,7 @@ export function AuthorDetailHeader({
 
       {posterUrl && (
         <ImageLightbox
-          src={posterUrl}
+          src={posterFullUrl ?? posterUrl}
           alt={`${name} portrait`}
           open={lightboxOpen}
           onClose={() => setLightboxOpen(false)}

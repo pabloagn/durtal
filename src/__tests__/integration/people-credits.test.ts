@@ -671,7 +671,11 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     const options = await searchAuthorsLite(actor.name, true);
     expect(options.find((choice) => choice.id === id)?.tvCredit).toBe("Show · TMDB 50");
     expect(options.find((choice) => choice.id === other)?.tvCredit).toBe("Show · TMDB 51");
-    expect((await showPortraits([id])).get(id)).toContain("/w185/fine.jpg");
+    expect((await showPortraits([id])).get(id)).toContain("/h632/fine.jpg");
+    expect(await personTelevision(id)).toMatchObject({
+      tmdbId: 50,
+      originalPhoto: "https://image.tmdb.org/t/p/original/fine.jpg",
+    });
     await set(second, [actor]);
     await set(first, credits);
     expect((await getWorkCredits(first)).map((r) => r.id)).toEqual(before.map((r) => r.id));

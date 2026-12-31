@@ -56,9 +56,13 @@ export function WatchAll({
     return inCard && saved.seasons.length ? (
       <EpisodeLink show={saved} inCard />
     ) : null;
-  const label = saved?.archived
-    ? "Restore and mark watched"
-    : "Mark show watched";
+  const label = saved?.archived ? (
+    "Restore and mark watched"
+  ) : (
+    <span>
+      Mark <span className="max-sm:hidden">show </span>watched
+    </span>
+  );
   async function watch() {
     if (busy) return;
     setPending(true);

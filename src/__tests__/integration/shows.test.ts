@@ -9,6 +9,7 @@ import {
 } from "./helpers/disposable-database";
 import { series } from "../shows/fixture";
 import { library, saveShow } from "@/lib/shows/store";
+import { getShowPerson, saveShowPerson, withPeople } from "@/lib/shows/people";
 import { backupOf, type RequestData } from "@/lib/shows/tracking";
 
 const url = process.env.DURTAL_SHOWS_TEST_DATABASE_URL;
@@ -68,6 +69,55 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
       await client!`select count(*)::int as n from editions where work_id=${s.workId}`,
     ).toMatchObject([{ n: 0 }]);
   });
+  it("keeps the same portrait, cover and framing across People, credits, lookup and refresh", async () => {
+    const credit = series.credits[0];
+    const { id } = (await getShowPerson(credit.id))!;
+    await client!`insert into media(author_id,type,s3_key,crop_x,contrast,is_active)
+      values (${id},'poster','old.webp',40,99,false),(${id},'poster','face.webp',20,105,true),
+      (${id},'background','scene.webp',82,95,true)`;
+    const expected = {
+      portrait: "/api/s3/read?key=face.webp&w=400",
+      portraitCrop: { x: 20, contrast: 105 },
+    };
+    expect(await getShowPerson(credit.id)).toMatchObject({
+      ...expected, background: "/api/s3/read?key=scene.webp",
+      backgroundCrop: { x: 82, contrast: 95 },
+    });
+    const lookup = [{ id: credit.id, title: "Provider name" }, { id: 1000, title: "Unlinked" }];
+    expect(await withPeople(lookup)).toMatchObject([expected, lookup[1]]);
+    expect(lookup[0]).not.toHaveProperty("portrait");
+    const s = await read();
+    expect(s.credits[0]).toMatchObject(expected);
+    await run({ type: "refresh", id: 88 }, s.revision);
+    expect((await read()).credits[0]).toMatchObject(expected);
+    expect((await library()).shows[0].credits[0]).not.toHaveProperty("portrait");
+    const [{ data }] = await client!`select data from show_details where tmdb_id = 88`;
+    expect(data.credits[0]).not.toHaveProperty("portrait");
+    await client!`update media set is_active=(s3_key='old.webp') where author_id=${id} and type='poster'`;
+    expect((await read()).credits[0].portrait).toContain("old.webp");
+  });
+  it("saves a lookup-only person once without creating a book or attaching unrelated credits", async () => {
+    const actor = { ...series.credits[0], id: 981 };
+    const first = await saveShowPerson({
+      ...actor, birthday: "1985-04-16", aliases: ["N. Example"],
+      biography: "<p>Curated</p><script>never()</script>",
+    });
+    expect((await saveShowPerson({ ...actor, name: "Other name" })).id).toBe(first.id);
+    expect((await getShowPerson(actor.id))?.name).toBe(actor.name);
+    expect(await client!`select birth_year,zodiac_sign,bio from authors where id=${first.id}`)
+      .toMatchObject([{ birth_year: 1985, zodiac_sign: "aries", bio: "<p>Curated</p>" }]);
+    expect(await client!`select name from person_aliases where person_id=${first.id}`)
+      .toMatchObject([{ name: "N. Example" }]);
+    expect(await client!`select id from activity_events where entity_id=${first.id}`).toHaveLength(1);
+    expect(await client!`select kind from person_domains where person_id=${first.id}`).toMatchObject([{ kind: "show" }]);
+    expect(await client!`select * from work_credits where person_id=${first.id}`).toHaveLength(0);
+    expect(await client!`select * from catalogue_identifiers where person_id=${first.id} and provider='tmdb'`).toHaveLength(1);
+    expect((await read()).credits).toHaveLength(1);
+    const s = await read();
+    await run({ type: "refresh", id: 88 }, s.revision, { ...series, credits: [...series.credits, actor] });
+    expect((await read()).credits[1].href).toBe(first.href);
+    expect((await getShowPerson(series.credits[0].id))?.id).not.toBe(first.id);
+  });
   it("projects ranking fields from earlier snapshots without sending the private provider payload", async () => {
     const data = {
       ...series,
@@ -80,6 +130,8 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
           first_air_date: "2005-03-02",
           original_language: "it",
           type: "Scripted",
+          tagline: "  Here we go.  ",
+          production_companies: [{ name: "A & B" }, { name: "A & B" }, { name: " " }],
           secret: "private provider data",
         },
       },
@@ -94,6 +146,8 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
         firstAir: "2005-03-02",
         originalLanguage: "it",
         seriesType: "Scripted",
+        tagline: "Here we go.",
+        productionCompanies: ["A & B"],
       });
       expect(saved.extra).toBeUndefined();
       expect(JSON.stringify(saved)).not.toContain("private provider data");

@@ -59,6 +59,7 @@ import {
 } from "@/lib/utils/labels";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
 import { mediaUrl } from "@/lib/s3/media-url";
+import { showFilterHref } from "@/lib/shows/library-filters";
 import { CoverThumb } from "@/components/books/cover-thumb";
 
 interface PageProps {
@@ -158,7 +159,7 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   const poster = activePoster ?? author.media?.find((m) => m.type === "poster");
   const background = author.media?.find((m) => m.type === "background");
   const posterUrl = poster
-    ? mediaUrl(poster.thumbnailS3Key ?? poster.s3Key)
+    ? mediaUrl(poster.s3Key, { width: 800 })
     : author.photoS3Key ? mediaUrl(author.photoS3Key) : television?.photo ?? null;
   const posterCrop = poster
     ? mediaCrop(poster)
@@ -281,6 +282,8 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
             countryCode={author.country?.alpha2}
             lifeDates={lifeDates(author)}
             posterUrl={posterUrl}
+            posterFullUrl={poster ? mediaUrl(poster.s3Key) : author.photoS3Key ? posterUrl : television?.originalPhoto}
+            tmdbPersonId={television?.tmdbId}
             posterCrop={posterCrop}
             workCount={works.length}
             isFavourite={author.isFavourite}
@@ -316,7 +319,14 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
                           .filter(Boolean).join(" · ")}
                       </RecordField>
                     )}
-                    <RecordField label="TMDB">
+                    {television.byShow.size > 0 && (
+                      <RecordField label="In your library">
+                        <Link href={showFilterHref("credit", String(television.tmdbId))} className="text-command">
+                          {countLabel(television.byShow.size, "show")}
+                        </Link>
+                      </RecordField>
+                    )}
+                    <RecordField label="Television credits">
                       <Link href={television.href} className="text-command">Explore filmography</Link>
                     </RecordField>
                   </RecordFields>

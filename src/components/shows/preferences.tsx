@@ -54,11 +54,12 @@ export function ShowPreferences() {
       <Button
         variant="ghost"
         aria-label="Show settings"
+        data-tooltip="Show settings"
         size="sm"
         onClick={() => setOpen(true)}
       >
         <SlidersHorizontal strokeWidth={1.5} />
-        Settings
+        <span className="max-[389px]:hidden">Settings</span>
       </Button>
       {open && (
         <Dialog

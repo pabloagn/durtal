@@ -1,6 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {
+  useDeferredValue,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CalendarDays, Search, Tv } from "lucide-react";
@@ -11,7 +17,16 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SectionHeading } from "@/components/shared/section-heading";
+import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { SortDirection } from "@/components/shared/entity-filters";
+import { PaginatedSection } from "@/components/shared/pagination";
+import { paginateItems } from "@/lib/utils/pagination";
+import { GridSizeSlider } from "@/components/books/grid-size-slider";
+import { ViewModeSwitcher } from "@/components/books/view-mode-switcher";
+import {
+  usePreference,
+  useViewModePreference,
+} from "@/lib/hooks/use-preference";
 import { countLabel } from "@/lib/utils/format";
 import { readCookie, writeCookie } from "@/lib/utils/preference-cookies";
 import {
@@ -28,17 +43,19 @@ import { useShows } from "./provider";
 import { ShowDiary } from "./diary";
 import { ShowPreferences } from "./preferences";
 import { Discover, SearchField } from "./discover";
-import {
-  LoadingShows,
-  LoadError,
-  code,
-  displayDate,
-  titleFor,
-  ShowFilterBar,
-  EpisodeList,
-  EpisodeListItem,
-} from "./common";
+import { LoadingShows, LoadError, ShowFilterBar, EpisodeList } from "./common";
 import { ShowShelf, NextCard } from "./cards";
+import { EpisodeSummary } from "./episode-summary";
+import { showNavBar, showNavLink } from "./show-navigation";
+import {
+  changeEpisodeFilters,
+  episodeFilters,
+  filterQuery,
+  releaseMonth,
+  replaceShowParams,
+  searchShows,
+  selectedEpisodes,
+} from "./view-state";
 
 const views = [
   ["next", "Up next"],
@@ -48,8 +65,88 @@ const views = [
   ["discover", "Discover"],
   ["diary", "Diary"],
 ] as const;
-const href = (view: string) =>
-  view === "next" ? "/shows" : "/shows?view=" + view;
+const href = (view: string, query?: string) => {
+  if (view === "next") return "/shows";
+  const params = new URLSearchParams({ view });
+  if (query?.trim()) params.set("q", query);
+  return "/shows?" + params;
+};
+
+function ShowsNav({ view, query }: { view: string; query: string }) {
+  const params = useSearchParams();
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = row.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !active) return;
+    // Scroll this row alone. Scrolling the page would undo Back's saved position.
+    const reveal = () => {
+      const bounds = strip.getBoundingClientRect();
+      const link = active.getBoundingClientRect();
+      strip.scrollLeft +=
+        link.left - bounds.left - (bounds.width - link.width) / 2;
+    };
+    const fade = () => {
+      const left = strip.scrollLeft > 1;
+      const right =
+        strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+      strip.style.maskImage =
+        left || right
+          ? "linear-gradient(to right, " +
+            (left ? "transparent, black 1rem" : "black") +
+            ", " +
+            (right ? "black calc(100% - 1rem), transparent" : "black") +
+            ")"
+          : "";
+    };
+    reveal();
+    fade();
+    const observer = new ResizeObserver(() => {
+      reveal();
+      fade();
+    });
+    observer.observe(strip);
+    strip.addEventListener("scroll", fade, { passive: true });
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener("scroll", fade);
+    };
+  }, [view]);
+  return (
+    <nav
+      aria-label="Shows"
+      className={showNavBar + " @container -mt-4 print:hidden"}
+    >
+      <div
+        ref={row}
+        className="scrollbar-hide flex snap-x items-center gap-2 overflow-x-auto overscroll-x-contain"
+      >
+        {views.map(([key, label]) => (
+          <Link
+            key={key}
+            href={
+              key === view && params.size
+                ? "/shows?" + params.toString()
+                : href(
+                    key,
+                    key === "discover" || key === "library" ? query : undefined,
+                  )
+            }
+            scroll={false}
+            onNavigate={() => window.scrollTo({ top: 0, behavior: "instant" })}
+            aria-current={view === key ? "page" : undefined}
+            className={
+              showNavLink(key === view) +
+              " shrink-0 snap-center whitespace-nowrap focus-visible:-outline-offset-2"
+            }
+          >
+            {label}
+          </Link>
+        ))}
+      </div>
+    </nav>
+  );
+}
 
 export function ShowsHome() {
   const params = useSearchParams();
@@ -57,6 +154,7 @@ export function ShowsHome() {
     views.find(([key]) => key === params.get("view"))?.[0] ??
     (params.has("q") ? "discover" : "next");
   const { loading, error, reload } = useShows();
+  const query = params.get("q") ?? "";
   return (
     <>
       <PageHeader
@@ -74,37 +172,14 @@ export function ShowsHome() {
           </>
         }
       />
-      <nav
-        aria-label="Shows"
-        className="mb-6 grid grid-cols-3 gap-y-1 border-b border-glass-border min-[390px]:flex min-[390px]:flex-wrap min-[390px]:justify-between sm:justify-start sm:gap-x-6"
-      >
-        {views.map(([key, label]) => (
-          <Link
-            key={key}
-            href={href(key)}
-            scroll={false}
-            aria-current={view === key ? "page" : undefined}
-            className={
-              "inline-flex min-h-9 min-w-11 items-center justify-center border-b-2 text-xs transition-colors pointer-coarse:min-h-11 " +
-              (key === view
-                ? "border-accent-primary text-fg-heading"
-                : "border-transparent text-fg-secondary hover:text-fg-primary")
-            }
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
-      <div className="mb-10">
+      <ShowsNav view={view} query={query} />
+      <div className="@container mb-10 [&_:focus-visible]:scroll-mt-20">
         {error ? (
           <LoadError error={error} retry={reload} />
         ) : loading ? (
           <LoadingShows view={view} />
         ) : view === "discover" ? (
-          <Discover
-            initial={params.get("q") ?? ""}
-            focus={params.has("focus")}
-          />
+          <Discover initial={query} focus={params.has("focus")} />
         ) : view === "calendar" ? (
           <Calendar />
         ) : view === "diary" ? (
@@ -184,13 +259,27 @@ function UpNext() {
       {first ? (
         <section aria-label="Next episode" className="space-y-4">
           <NextCard show={first} lead />
-          {queue.length > 1 && (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4">
+          {queue.length > 3 ? (
+            <HorizontalCarousel
+              title="Continue watching"
+              count={queue.length - 1}
+            >
               {queue.slice(1).map((s) => (
-                <NextCard key={s.id} show={s} />
+                <div
+                  className="grid w-[min(100%,21rem)] shrink-0 snap-start"
+                  key={s.id}
+                >
+                  <NextCard show={s} />
+                </div>
+              ))}
+            </HorizontalCarousel>
+          ) : queue.length > 1 ? (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4">
+              {queue.slice(1).map((s) => (
+                <NextCard key={s.id} show={s} sideBySide={queue.length === 2} />
               ))}
             </div>
-          )}
+          ) : null}
         </section>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,21 +310,41 @@ function UpNext() {
         title="Watchlist"
         href={href("watchlist")}
         hits={planned.filter((s) => s.id !== first?.id)}
+        count={planned.length}
       />
-      <ShowShelf title="In your library" href={href("library")} hits={rest} />
+      <ShowShelf
+        title="In your library"
+        href={href("library")}
+        hits={rest}
+        count={live.length}
+      />
     </div>
   );
 }
 
 function Library({ watchlist }: { watchlist: boolean }) {
-  const { shows, collections } = useShows();
+  const { shows, collections, settings } = useShows();
   const params = useSearchParams();
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(48);
+  const view = watchlist ? "watchlist" : "library";
+  const query = params.get("q") ?? "";
+  const deferredQuery = useDeferredValue(query);
+  const criteria = filterQuery(params);
   const filters = useMemo(
-    () => readFilters(params, watchlist),
-    [params, watchlist],
+    () => readFilters(new URLSearchParams(criteria), watchlist),
+    [criteria, watchlist],
   );
+  const [savedLayout, setLayout] = useViewModePreference(
+    "durtal-shows-view-mode",
+    ["grid", "mosaic"] as const,
+    "grid",
+  );
+  const layout =
+    params.get("layout") === "mosaic"
+      ? "mosaic"
+      : params.get("layout") === "grid"
+        ? "grid"
+        : savedLayout;
+  const [size, setSize] = usePreference("durtal-shows-grid-size", 5);
   const sortCookie = watchlist
     ? "durtal-shows-watchlist-sort"
     : "durtal-shows-library-sort";
@@ -256,21 +365,31 @@ function Library({ watchlist }: { watchlist: boolean }) {
     [shows, watchlist],
   );
   const groups = useMemo(
-    () => showGroups(selected, collections, watchlist, filters),
-    [selected, collections, watchlist, filters],
+    () =>
+      showGroups(selected, collections, watchlist, filters, settings.region),
+    [selected, collections, watchlist, filters, settings.region],
   );
-  const matches = filterShows(selected, filters, query, sort, order);
+  const matches = useMemo(
+    () => filterShows(selected, filters, deferredQuery, sort, order),
+    [selected, filters, deferredQuery, sort, order],
+  );
+  const { items, ...pagination } = paginateItems(matches, params);
   const filtered =
-    !!query || Object.values(filters).some((values) => values.length);
+    !!deferredQuery || Object.values(filters).some((values) => values.length);
 
-  function update(next: ShowFilters, field = sort, direction = order) {
-    const url = new URL(window.location.href);
-    writeFilters(url.searchParams, next);
-    url.searchParams.set("sort", field);
-    if (direction === showOrder(field).order) url.searchParams.delete("order");
-    else url.searchParams.set("order", direction);
-    window.history.replaceState(null, "", url);
-    setLimit(48);
+  function update(
+    next: ShowFilters,
+    field = sort,
+    direction = order,
+    reset = false,
+  ) {
+    replaceShowParams((params) => {
+      writeFilters(params, next);
+      if (reset) params.delete("q");
+      params.set("sort", field);
+      if (direction === showOrder(field).order) params.delete("order");
+      else params.set("order", direction);
+    });
   }
 
   function chooseOrder(next: ReturnType<typeof showOrder>) {
@@ -286,21 +405,39 @@ function Library({ watchlist }: { watchlist: boolean }) {
       />
     );
   return (
-    <div className="space-y-6">
+    <div className="[&_[id=list-start]]:scroll-mt-20">
       <ShowFilterBar
         label="Show library controls"
         groups={groups}
         sections={[...new Set(groups.map((group) => group.section))]}
         filters={filters}
         onChange={update}
+        display={
+          <div
+            data-view={layout}
+            className="col-span-full flex flex-wrap items-center justify-between gap-3 @min-[52rem]:col-span-1 [&_[data-catalogue-view]]:h-8 pointer-coarse:[&_[data-catalogue-view]]:h-11"
+          >
+            <ViewModeSwitcher
+              value={layout}
+              availableModes={["grid", "mosaic"]}
+              onChange={(mode) => {
+                if (mode !== "grid" && mode !== "mosaic") return;
+                setLayout(mode);
+                replaceShowParams(
+                  (next) => next.set("layout", mode),
+                  pagination.page,
+                );
+              }}
+            />
+            <GridSizeSlider value={size} onChange={setSize} />
+          </div>
+        }
       >
         <div className="col-span-full min-w-0 @min-[36rem]:col-span-1">
           <SearchField
             value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setLimit(48);
-            }}
+            list
+            onChange={(value) => searchShows(view, value)}
             placeholder="Search titles, people, tags…"
           />
         </div>
@@ -319,42 +456,45 @@ function Library({ watchlist }: { watchlist: boolean }) {
           }
         />
       </ShowFilterBar>
-      {matches.length ? (
-        <>
-          <p className="type-caption" aria-live="polite">
-            {matches.length} {matches.length === 1 ? "show" : "shows"}
-          </p>
-          <ShowShelf hits={matches.slice(0, limit)} sort={sort} />
-          {limit < matches.length && (
-            <div className="flex justify-center">
-              <Button onClick={() => setLimit(limit + 48)}>Show more</Button>
-            </div>
-          )}
-        </>
-      ) : (
-        <EmptyState
-          icon={Search}
-          title={filtered ? "No matching shows" : "No active shows"}
-          action={
-            filtered ? (
-              <Button
-                onClick={() => {
-                  setQuery("");
-                  update({});
-                }}
-              >
-                Reset search and filters
-              </Button>
-            ) : (
-              <Button
-                onClick={() => update({ ...filters, status: ["archived"] })}
-              >
-                View removed shows
-              </Button>
-            )
-          }
-        />
-      )}
+      <div aria-busy={deferredQuery !== query}>
+        <span className="sr-only" role="status">
+          {countLabel(matches.length, "show")}
+        </span>
+        {matches.length ? (
+          <PaginatedSection {...pagination} noun="shows">
+            <ShowShelf hits={items} sort={sort} layout={layout} size={size} />
+          </PaginatedSection>
+        ) : (
+          <EmptyState
+            icon={Search}
+            title={filtered ? "No matching shows" : "No active shows"}
+            action={
+              filtered ? (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {query.trim() && (
+                    <Link
+                      href={href("discover", query)}
+                      className={buttonClass()}
+                    >
+                      <Search strokeWidth={1.5} />
+                      Search Discover
+                    </Link>
+                  )}
+                  <Button onClick={() => update({}, sort, order, true)}>
+                    Reset search and filters
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  onClick={() => update({ ...filters, status: ["archived"] })}
+                >
+                  View removed shows
+                </Button>
+              )
+            }
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -368,53 +508,54 @@ function Airings({ rows }: { rows: Airing[] }) {
   return (
     <EpisodeList>
       {rows.map(({ show, ep }) => (
-        <EpisodeListItem key={show.id + "-" + ep.id} show={show} episode={ep}>
-          <div className="flex min-w-0 flex-1 flex-col gap-1 min-[390px]:flex-row min-[390px]:items-center min-[390px]:gap-4">
-            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <p className="type-item-title">{show.title}</p>
-              <p className="text-xs text-fg-secondary">
-                {code(ep)}
-                {settings.spoilers &&
-                !show.log.events.some((e) => e.episodeId === ep.id)
-                  ? ""
-                  : " · " + titleFor(ep, false)}
-              </p>
-            </div>
-            <time
-              className="shrink-0 whitespace-nowrap font-mono text-micro text-fg-secondary"
-              dateTime={ep.airDate ?? undefined}
-            >
-              {ep.airDate === today ? "Today" : displayDate(ep.airDate)}
-            </time>
-          </div>
-        </EpisodeListItem>
+        <EpisodeSummary
+          key={show.id + "-" + ep.id}
+          show={show}
+          episode={ep}
+          date={ep.airDate}
+          today={today}
+          hideTitle={
+            settings.spoilers &&
+            !show.log.events.some((e) => e.episodeId === ep.id)
+          }
+        />
       ))}
     </EpisodeList>
   );
 }
 function Calendar() {
   const { today, shows } = useShows();
-  const [filters, setFilters] = useState<ShowFilters>({});
-  const rows = shows
-    .filter((s) => !s.archived && s.statusLabel !== "dropped")
-    .flatMap((show) =>
-      show.episodes
-        .filter((ep) => !!ep.airDate && ep.season > 0)
-        .map((ep) => ({ show, ep })),
-    )
-    .sort((a, b) => a.ep.airDate!.localeCompare(b.ep.airDate!));
-  const months = [...new Set(rows.map((r) => r.ep.airDate!.slice(0, 7)))];
-  const keyLabel = (key: string) =>
-    new Date(key + "-01T12:00:00Z").toLocaleDateString("en-GB", {
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  const monthsSelected = filters.month;
-  const selected = rows.filter((r) =>
-    monthsSelected?.length
-      ? monthsSelected.includes(r.ep.airDate!.slice(0, 7))
-      : r.ep.airDate! >= today,
+  const params = useSearchParams();
+  const rows = useMemo(
+    () =>
+      shows
+        .filter((s) => !s.archived && s.statusLabel !== "dropped")
+        .flatMap((show) =>
+          show.episodes
+            .filter((ep) => !!ep.airDate && ep.season > 0)
+            .map((ep) => ({ show, ep })),
+        )
+        .sort(
+          (a, b) =>
+            a.ep.airDate!.localeCompare(b.ep.airDate!) ||
+            a.show.title.localeCompare(b.show.title) ||
+            a.ep.season - b.ep.season ||
+            a.ep.number - b.ep.number,
+        ),
+    [shows],
+  );
+  const options = useMemo(
+    () => episodeFilters(rows, "month", ({ ep }) => ep.airDate!.slice(0, 7)),
+    [rows],
+  );
+  const filters = selectedEpisodes(params, options);
+  const hasFilters = filters.month.length > 0 || filters.show.length > 0;
+  const selected = rows.filter(
+    ({ show, ep }) =>
+      (!filters.show.length || filters.show.includes(String(show.id))) &&
+      (filters.month.length
+        ? filters.month.includes(ep.airDate!.slice(0, 7))
+        : ep.airDate! >= today),
   );
   const groups = new Map<string, Airing[]>();
   for (const item of selected) {
@@ -423,24 +564,16 @@ function Calendar() {
     groups.get(key)!.push(item);
   }
   return (
-    <div className="space-y-6">
-      {months.length > 0 && (
+    <div className="space-y-8">
+      {rows.length > 0 && (
         <ShowFilterBar
           label="Release calendar filters"
-          groups={[
-            {
-              key: "month",
-              label: "Release month",
-              options: months
-                .toReversed()
-                .map((value) => ({ value, label: keyLabel(value) })),
-            },
-          ]}
+          groups={options}
           filters={filters}
-          onChange={setFilters}
+          onChange={changeEpisodeFilters}
         >
           <p className="text-sm text-fg-secondary" aria-live="polite">
-            {monthsSelected?.length
+            {filters.month.length
               ? countLabel(selected.length, "episode")
               : "Today and upcoming"}
           </p>
@@ -449,18 +582,27 @@ function Calendar() {
       {selected.length ? (
         [...groups].map(([key, airings]) => (
           <section key={key}>
-            <SectionHeading title={keyLabel(key)} count={airings.length} />
+            <SectionHeading title={releaseMonth(key)} count={airings.length} />
             <Airings rows={airings} />
           </section>
         ))
       ) : (
         <EmptyState
           icon={CalendarDays}
-          title="No upcoming episodes"
+          title={
+            filters.month.length ? "No releases match" : "No upcoming episodes"
+          }
           description={
-            months.length
+            rows.length
               ? "Pick a month to revisit past releases."
               : "Upcoming air dates appear here as they’re announced."
+          }
+          action={
+            hasFilters && (
+              <Button onClick={() => changeEpisodeFilters({})}>
+                Clear filters
+              </Button>
+            )
           }
         />
       )}

@@ -3,6 +3,7 @@ import type { DomainTile } from "@/lib/catalogue/domain-homes";
 import type { WorkKind } from "@/lib/catalogue/kinds";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { CardHeading } from "@/components/shared/card-heading";
+import { ShowPoster } from "@/components/shows/poster";
 import { WORK_CARD, WORK_CARD_BODY, WorkCardArt, WorkCardInfo } from "@/components/shared/work-card";
 
 /** The people line when no one is credited, as on each collection's own card */
@@ -34,15 +35,21 @@ export function DomainTileCard({
         aria-label={tile.title}
         className="absolute inset-0 z-10 rounded-sm"
       />
-      <WorkCardArt
-        src={tile.imageUrl}
-        tone={tile.tone}
-        fallback={
-          <span className={`absolute inset-0 ${COVER_BLANK}`}>
-            <CoverLetter title={tile.title} />
-          </span>
-        }
-      />
+      {kind === "show" ? (
+        <div className="cover-shadow">
+          <ShowPoster src={tile.imageUrl} title={tile.title} frame={tile.posterFrame} />
+        </div>
+      ) : (
+        <WorkCardArt
+          src={tile.imageUrl}
+          tone={tile.tone}
+          fallback={
+            <span className={`absolute inset-0 ${COVER_BLANK}`}>
+              <CoverLetter title={tile.title} />
+            </span>
+          }
+        />
+      )}
       <div className={WORK_CARD_BODY}>
         <CardHeading title={tile.title} subtitle={tile.creators ?? NO_CREATORS[kind]} />
         <WorkCardInfo rating={tile.rating} year={tile.date} />

@@ -22,6 +22,8 @@ import type {
 import type { RequestData } from "@/lib/shows/tracking";
 import { ShowPerson } from "./person";
 import { ShowAlerts } from "./alerts";
+import { PersonArtworkProvider } from "./portrait-provider";
+import { ShowsNavigation } from "./back-to-shows";
 
 interface ShowsContext extends ShowLibrary {
   loading: boolean;
@@ -91,30 +93,58 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     current.current = d;
     setData(d);
   }, []);
-  const reload = useCallback(async () => {
-    const seq = ++version.current;
-    try {
-      const r = await fetch("/api/shows/library?detail=" + detail, {
-        cache: "no-store",
-      });
-      if (!r.ok) throw Error();
-      const info: ShowLibrary = await r.json();
-      if (seq === version.current) {
-        update(info);
-        setError(null);
-        setReady(detail);
+  const load = useCallback(
+    async (navigation: boolean, signal?: AbortSignal) => {
+      const seq = ++version.current;
+      const single = navigation && detail > 0 && !!current.current.today;
+      try {
+        const r = await fetch(
+          "/api/shows/library?detail=" + detail + (single ? "&only=1" : ""),
+          {
+            cache: "no-store",
+            signal,
+          },
+        );
+        if (!r.ok) throw Error();
+        const info: ShowLibrary = await r.json();
+        if (seq === version.current) {
+          if (single && info.today === current.current.today) {
+            const entries = current.current.shows;
+            update({
+              ...info,
+              shows: entries.some((s) => s.id === detail)
+                ? entries.flatMap((s) => (s.id === detail ? info.shows : [s]))
+                : [...info.shows, ...entries],
+            });
+          } else if (single) {
+            // All episode and calendar projections change together at midnight.
+            return latestReload.current();
+          } else update(info);
+          setError(null);
+          setReady(detail);
+        }
+      } catch {
+        if (seq === version.current)
+          setError("Couldn’t reach your library. Your history is unchanged.");
       }
-    } catch {
-      if (seq === version.current)
-        setError("Couldn’t reach your library. Your history is unchanged.");
-    }
-  }, [detail, update]);
+    },
+    [detail, update],
+  );
+  const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
+    const controller = new AbortController();
     const invalidate = () => {
       version.current++;
+      controller.abort();
     };
     latestReload.current = reload;
-    void reload();
+    // On return we already have the saved list and any edits made in detail.
+    // Explicit refreshes, changes from other tabs and schedule sync still
+    // replace the whole snapshot.
+    if (!detail && current.current.today) {
+      setReady(0);
+      setError(null);
+    } else void load(true, controller.signal);
     const resync = () => {
       if (!document.hidden && !writing.current) void reload();
     };
@@ -127,7 +157,7 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("durtal:shows-changed", resync);
       document.removeEventListener("visibilitychange", resync);
     };
-  }, [reload]);
+  }, [detail, load, reload]);
   useEffect(() => {
     const sync = (event?: StorageEvent) => {
       if (!event?.key || event.key === key) setSettings(readSettings());
@@ -261,7 +291,7 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     <Context.Provider
       value={{
         ...data,
-        loading: ready !== detail,
+        loading: ready !== detail && (detail > 0 || !data.today),
         busy,
         error,
         settings,
@@ -272,19 +302,27 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
         act: save,
       }}
     >
-      {children}
-      {person > 0 && Number.isSafeInteger(person) && (
-        <ShowPerson
-          key={person}
-          id={person}
-          onClose={() => {
-            const url = new URL(location.href);
-            url.searchParams.delete("person");
-            router.replace(url.pathname + url.search, { scroll: false });
-          }}
-        />
-      )}
-      {ready === detail && !error && <ShowAlerts />}
+      <PersonArtworkProvider>
+        <ShowsNavigation
+          pathname={pathname}
+          search={params.toString()}
+          ready={!!data.today}
+        >
+          {children}
+        </ShowsNavigation>
+        {person > 0 && Number.isSafeInteger(person) && (
+          <ShowPerson
+            key={person}
+            id={person}
+            onClose={() => {
+              const url = new URL(location.href);
+              url.searchParams.delete("person");
+              router.replace(url.pathname + url.search, { scroll: false });
+            }}
+          />
+        )}
+        {ready === detail && !error && <ShowAlerts />}
+      </PersonArtworkProvider>
     </Context.Provider>
   );
 }

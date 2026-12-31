@@ -3,6 +3,12 @@
   display: contents;
 }
 
+/* The fixed phone bar and the pinned Shows navigation sit above the same
+   moving artwork. Keep the controls legible when WebKit drops the blur. */
+body:has(.shows) :global(header.glass-bar.fixed) {
+  --color-glass-tint: var(--color-bg-secondary);
+}
+
 /* The surface that paints the highlight owns the inset. Keep the thumbnail
    and the entire hit area of the trailing action inside it, even on focus. */
 @layer components {

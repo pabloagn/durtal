@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { atomic } from "@/lib/db/atomic";
+import { authors, media, showPeople } from "@/lib/db/schema";
 import { uuidArraySql } from "@/lib/db/sql-arrays";
 import { resultRows } from "@/lib/harmonization/store";
+import { mediaUrl } from "@/lib/s3/media-url";
+import { mediaCrop } from "@/lib/utils/media-style";
 import { defaultSortName } from "@/lib/utils/author-names";
+import { computeZodiacSign } from "@/lib/utils/zodiac";
+import { cleanBioForStorage } from "@/lib/utils/sanitize";
+import { createPersonSchema } from "@/lib/validations/people";
 import { generateAuthorSlug } from "@/lib/utils/slugify";
 import { imagePath, showImage } from "./image";
-import type { ShowCredit, ShowEpisode } from "./types";
+import type { ShowCredit, ShowEpisode, SavedPerson, PersonData } from "./types";
 
 // Work credits power shared filters and cards. Exact jobs, characters and
 // episode IDs stay in the snapshot so a refresh never flattens them away.
@@ -34,16 +41,18 @@ export function showRole(job: string) {
   return "show.crew";
 }
 
+type Identity = Pick<ShowCredit, "id" | "name" | "photo">;
+
 /**
- * Build inside the same atomic() call as show_details. A TMDB person has a
+ * Used by both an explicit save from Discover and a show import. A TMDB person has a
  * single canonical identity across shows and after a deliberate People merge.
  * The lock serialises competing first imports before either looks up the IDs.
  * Names, even perfect matches, are never used as proof of identity.
  */
-export function creditStatements(
-  workId: string,
-  credits: readonly ShowCredit[],
-  d: typeof db = db,
+function identityStatements(
+  d: typeof db,
+  credits: readonly Identity[],
+  source: { workId: string } | { freshPersonId: string },
 ) {
   const people = new Map<
     number,
@@ -56,32 +65,22 @@ export function creditStatements(
       photo: string | null;
     }
   >();
-  const roles = new Map<
-    string,
-    { id: number; role: string; position: number }
-  >();
-  for (const { id, name, job, photo } of credits) {
+  for (const { id, name, photo } of credits) {
     if (!Number.isSafeInteger(id) || id <= 0 || !name.trim()) continue;
     const person = people.get(id);
     if (!person) {
       people.set(id, {
         id,
-        fresh: randomUUID(),
+        fresh: "workId" in source ? randomUUID() : source.freshPersonId,
         name: name.trim(),
         sort: defaultSortName(name),
         slug: `${generateAuthorSlug(name)}-tmdb-${id}`,
         photo: imagePath(photo),
       });
     } else person.photo ??= imagePath(photo);
-    const role = showRole(job);
-    const key = `${id}:${role}`;
-    if (!roles.has(key)) roles.set(key, { id, role, position: roles.size });
   }
   const incoming = sql`select * from jsonb_to_recordset(${JSON.stringify([...people.values()])}::jsonb)
     as x(id int, fresh uuid, name text, slug text, sort text, photo text)`;
-  const desired = sql`select sp.person_id, r.role as role_id, r.position from
-    jsonb_to_recordset(${JSON.stringify([...roles.values()])}::jsonb) as r(id int, role text, position int)
-    join show_people sp on sp.tmdb_id = r.id`;
   return [
     d.execute(
       sql`select pg_advisory_xact_lock(hashtext('durtal.show_people'))`,
@@ -98,7 +97,7 @@ export function creditStatements(
           from authors where metadata_source='tmdb'
           group by metadata_source_id having count(*)=1
         ) prior on prior.metadata_source_id=i.id::text
-        where exists (select 1 from show_details where work_id=${workId}::uuid)
+        ${"workId" in source ? sql`where exists (select 1 from show_details where work_id=${source.workId}::uuid)` : sql``}
       ), inserted as (
         insert into authors(id, name, sort_name, slug, metadata_source, metadata_source_id)
         select r.fresh, r.name, r.sort,
@@ -117,6 +116,91 @@ export function creditStatements(
     // IDs just minted for this import can have that default removed.
     d.execute(sql`delete from person_domains where kind='book' and person_id in
       (select fresh from (${incoming}) i)`),
+  ];
+}
+
+/** A deliberate save belongs in the directory even without a show in the library.
+ * Record the identifier, never a synthetic work or credit. */
+export async function saveShowPerson(
+  person: Identity &
+    Partial<
+      Pick<PersonData, "birthday" | "deathday" | "biography" | "aliases">
+    >,
+): Promise<SavedPerson> {
+  const freshPersonId = randomUUID();
+  const [birthYear, birthMonth, birthDay] =
+    person.birthday?.split("-").map(Number) ?? [];
+  const [deathYear, deathMonth, deathDay] =
+    person.deathday?.split("-").map(Number) ?? [];
+  const bio = cleanBioForStorage(person.biography);
+  const {
+    name,
+    aliases,
+    domains: _domains,
+    ...fields
+  } = createPersonSchema.parse({
+    name: person.name,
+    domains: ["show"],
+    aliases: person.aliases,
+    birthYear,
+    birthMonth,
+    birthDay,
+    deathYear,
+    deathMonth,
+    deathDay,
+    bio: bio && bio.length <= 10000 ? bio : null,
+  });
+  await atomic((d) => [
+    ...identityStatements(d, [{ ...person, name }], { freshPersonId }),
+    // Reusing a canonical identity must never change curated fields or aliases.
+    // Only a genuinely new person can have this transaction's generated UUID.
+    d
+      .update(authors)
+      .set({
+        ...fields,
+        zodiacSign: computeZodiacSign(birthMonth ?? 0, birthDay ?? 0),
+      })
+      .where(eq(authors.id, freshPersonId)),
+    d.execute(sql`insert into person_aliases(person_id, name)
+      select a.id, x.alias from authors a
+      cross join jsonb_array_elements_text(${JSON.stringify(aliases)}::jsonb) x(alias)
+      where a.id=${freshPersonId}::uuid on conflict do nothing`),
+    d.execute(sql`insert into activity_events(entity_type, entity_id, event_key, metadata)
+      select 'author', id, 'author.created', jsonb_build_object('newValue',name)
+      from authors where id=${freshPersonId}::uuid`),
+    d.execute(sql`insert into person_domains(person_id,kind)
+      select person_id,'show' from show_people where tmdb_id=${person.id}
+      on conflict do nothing`),
+    d.execute(sql`insert into catalogue_identifiers(entity_kind,provider,external_id,person_id)
+      select 'person','tmdb',tmdb_id::text,person_id from show_people where tmdb_id=${person.id}
+      on conflict do nothing`),
+  ]);
+  const saved = await getShowPerson(person.id);
+  if (!saved) throw new Error("Person could not be saved.");
+  return saved;
+}
+
+/** Build inside the same atomic() call as show_details. */
+export function creditStatements(
+  workId: string,
+  credits: readonly ShowCredit[],
+  d: typeof db = db,
+) {
+  const roles = new Map<
+    string,
+    { id: number; role: string; position: number }
+  >();
+  for (const { id, name, job } of credits) {
+    if (!Number.isSafeInteger(id) || id <= 0 || !name.trim()) continue;
+    const role = showRole(job);
+    const key = `${id}:${role}`;
+    if (!roles.has(key)) roles.set(key, { id, role, position: roles.size });
+  }
+  const desired = sql`select sp.person_id, r.role as role_id, r.position from
+    jsonb_to_recordset(${JSON.stringify([...roles.values()])}::jsonb) as r(id int, role text, position int)
+    join show_people sp on sp.tmdb_id = r.id`;
+  return [
+    ...identityStatements(d, credits, { workId }),
     d.execute(sql`with desired as (${desired})
       delete from work_credits c where c.work_id=${workId}::uuid and c.role_id like 'show.%'
         and exists (select 1 from show_people sp where sp.person_id=c.person_id)
@@ -133,14 +217,88 @@ export function creditStatements(
   ];
 }
 
-export async function getPersonHref(
-  tmdbId: number,
-): Promise<string | undefined> {
-  const [person] = resultRows<{ slug: string }>(
-    await db.execute(sql`
-    select coalesce(a.slug, a.id::text) as slug from show_people sp join authors a on a.id=sp.person_id where sp.tmdb_id=${tmdbId}`),
-  );
-  return person?.slug ? `/people/${person.slug}` : undefined;
+/** One read for an entire cast. Prefer the canonical People editor's active
+ * artwork, then its legacy fallbacks. Never modify the provider snapshot. */
+async function savedPeople(ids: number[], includeBackground = false) {
+  const people = new Map<number, SavedPerson>();
+  if (!ids.length) return people;
+  const rows = await db
+    .selectDistinctOn([showPeople.tmdbId, media.type], {
+      tmdbId: showPeople.tmdbId,
+      id: authors.id,
+      name: authors.name,
+      slug: authors.slug,
+      photo: showPeople.profilePath,
+      legacy: authors.photoS3Key,
+      type: media.type,
+      key: media.s3Key,
+      cropX: media.cropX,
+      cropY: media.cropY,
+      cropZoom: media.cropZoom,
+      brightness: media.brightness,
+      contrast: media.contrast,
+    })
+    .from(showPeople)
+    .innerJoin(authors, eq(authors.id, showPeople.personId))
+    .leftJoin(
+      media,
+      and(
+        eq(media.authorId, authors.id),
+        includeBackground
+          ? inArray(media.type, ["poster", "background"])
+          : eq(media.type, "poster"),
+      ),
+    )
+    .where(inArray(showPeople.tmdbId, [...new Set(ids)]))
+    .orderBy(
+      showPeople.tmdbId,
+      media.type,
+      desc(media.isActive),
+      media.sortOrder,
+      desc(media.createdAt),
+      media.id,
+    );
+  for (const row of rows) {
+    const person: SavedPerson = people.get(row.tmdbId) ?? {
+      id: row.id,
+      href: "/people/" + encodeURIComponent(row.slug ?? row.id),
+      name: row.name,
+      photo: imagePath(row.photo),
+      portrait: row.legacy ? mediaUrl(row.legacy, { width: 400 }) : null,
+      portraitCrop: null,
+      background: null,
+      backgroundCrop: null,
+    };
+    if (row.type === "poster" && row.key) {
+      person.portrait = mediaUrl(row.key, { width: 400 });
+      person.portraitCrop = mediaCrop(row);
+    } else if (row.type === "background" && row.key) {
+      person.background = mediaUrl(row.key);
+      person.backgroundCrop = mediaCrop(row);
+    }
+    people.set(row.tmdbId, person);
+  }
+  return people;
+}
+
+export async function getShowPerson(tmdbId: number) {
+  return (await savedPeople([tmdbId], true)).get(tmdbId);
+}
+
+export async function getPersonHref(tmdbId: number) {
+  return (await getShowPerson(tmdbId))?.href;
+}
+
+export async function withPeople<T extends { id: number }>(items: T[]) {
+  const people = await savedPeople(items.map((item) => item.id));
+  return items.map((item) => {
+    const person = people.get(item.id);
+    if (!person) return item;
+    const { href, portrait, portraitCrop } = person;
+    return portrait
+      ? { ...item, href, portrait, portraitCrop }
+      : { ...item, href };
+  });
 }
 
 export async function showPortraits(ids: readonly string[]) {
@@ -150,7 +308,9 @@ export async function showPortraits(ids: readonly string[]) {
     select person_id as id, profile_path as photo from show_people
     where profile_path is not null and person_id = any(${uuidArraySql(ids)})`),
   );
-  return new Map(rows.map(({ id, photo }) => [id, showImage(photo, "small")]));
+  return new Map(
+    rows.map(({ id, photo }) => [id, showImage(photo, "portrait")]),
+  );
 }
 
 interface Viewing {
@@ -208,7 +368,9 @@ export async function personTelevision(personId: string) {
   );
   return {
     href: `/shows?person=${person.id}`,
-    photo: showImage(person.photo, "small") || null,
+    tmdbId: person.id,
+    photo: showImage(person.photo, "portrait") || null,
+    originalPhoto: showImage(person.photo, "original") || null,
     byShow: new Map(rows.map((row) => [row.id, viewedCredits(row)])),
   };
 }

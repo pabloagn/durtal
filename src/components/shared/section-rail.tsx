@@ -27,7 +27,7 @@ function currentIndex(sections: RailSection[]) {
   return index;
 }
 
-function goTo(id: string) {
+export function goToSection(id: string) {
   const element = document.getElementById(id);
   if (!element) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -74,7 +74,7 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
 
   const jump = useCallback((event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     event.preventDefault();
-    goTo(id);
+    goToSection(id);
   }, []);
 
   if (sections.length < 3) return null;
@@ -143,7 +143,7 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
                 key={section.id}
                 checked={i === current}
                 shortcut={i === current ? <Check className="h-4 w-4" strokeWidth={1.5} aria-hidden /> : undefined}
-                onClick={() => goTo(section.id)}
+                onClick={() => goToSection(section.id)}
               >
                 {section.label}
               </DropdownMenuItem>

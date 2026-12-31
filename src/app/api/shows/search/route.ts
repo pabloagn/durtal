@@ -1,4 +1,5 @@
 import { providerResponse, searchShows } from "@/lib/shows/provider";
+import { withPeople } from "@/lib/shows/people";
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -20,5 +21,8 @@ export async function GET(request: Request) {
       },
       { status: 400 },
     );
-  return providerResponse(() => searchShows(q, page, feed));
+  return providerResponse(async () => {
+    const result = await searchShows(q, page, feed);
+    return { ...result, people: await withPeople(result.people) };
+  });
 }

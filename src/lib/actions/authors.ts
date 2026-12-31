@@ -595,7 +595,7 @@ export async function getAuthorBySlug(slug: string) {
       media: {
         where: inArray(media.type, ["poster", "background"]),
         columns: { type: true, isActive: true, s3Key: true, thumbnailS3Key: true, cropX: true, cropY: true, cropZoom: true, brightness: true, contrast: true },
-        orderBy: [desc(media.isActive), asc(media.id)],
+        orderBy: [desc(media.isActive), asc(media.sortOrder), desc(media.createdAt), asc(media.id)],
       },
     },
   });

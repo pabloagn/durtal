@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import {
   Check,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   CircleCheck,
   Eye,
@@ -16,16 +18,21 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { RatingStars } from "@/components/shared/rating";
+import { pagerControl } from "@/components/shared/pager-control";
+import { ProgressBar } from "@/components/shared/progress-bar";
 import { Prose } from "@/components/shared/prose";
 import { FadeImage } from "@/components/shared/fade-image";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { formatAverageRating } from "@/lib/utils/rating";
-import { audienceLabel } from "@/lib/shows/audience";
+import { lastPage } from "@/lib/utils/pagination";
+import { countLabel } from "@/lib/utils/format";
+import { formatDuration } from "@/lib/ebooks/run-text";
+import { audienceLabel, tmdbScore } from "@/lib/shows/audience";
 import { showImage } from "@/lib/shows/image";
 import type { Show, ShowEpisode } from "@/lib/shows/types";
 import { useShows } from "./provider";
 import { code, currentEvents, displayDate, titleFor } from "./common";
-import { ReviewEditor, type ReviewTarget } from "./editors";
+import { ReviewEditor } from "./editors";
 import { Credits } from "./credits";
 import { watchSelection, type Range } from "./watch-selection";
 import {
@@ -35,7 +42,32 @@ import {
   seasonProgress,
 } from "./season-picker";
 
-const total = (n: number) => n + " " + (n === 1 ? "episode" : "episodes");
+const pageSize = 50;
+
+// Start a long season on the linked episode or the next one to watch. Keep
+// the chosen page stable while logging or undoing a watch.
+function episodePage(list: ShowEpisode[], target?: ShowEpisode | null) {
+  return Math.floor(
+    Math.max(
+      0,
+      list.findIndex((ep) => ep.id === target?.id),
+    ) / pageSize,
+  );
+}
+
+function seasonInfo(list: ShowEpisode[]) {
+  const years = list.flatMap((ep) => ep.airDate?.slice(0, 4) ?? []).sort();
+  const minutes = list.every((ep) => ep.runtime && ep.runtime > 0)
+    ? list.reduce((sum, ep) => sum + (ep.runtime ?? 0), 0)
+    : 0;
+  return [
+    years[0] === years.at(-1) ? years[0] : years[0] + "–" + years.at(-1),
+    list.length ? countLabel(list.length, "episode") : "",
+    minutes ? formatDuration(minutes * 60) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export function Episodes({ show }: { show: Show }) {
   const { settings, today, busy, act } = useShows();
@@ -50,9 +82,23 @@ export function Episodes({ show }: { show: Show }) {
   const [details, setDetails] = useState(fromLink?.id);
   const [bulk, setBulk] = useState(false);
   const [reveal, setReveal] = useState(false);
-  const [review, setReview] = useState<ReviewTarget>();
-  const [limit, setLimit] = useState(50);
+  const [review, setReview] = useState(false);
   const season = seasons.find((s) => s.number === selected) ?? seasons[0];
+  const list = show.episodes.filter((e) => e.season === season?.number);
+  const [page, setPage] = useState(() =>
+    episodePage(list, fromLink ?? show.next),
+  );
+  const pages = lastPage(list.length, pageSize);
+  const current = Math.min(page, pages - 1);
+  const offset = current * pageSize;
+  const rows = useRef<HTMLOListElement>(null);
+  function moveToPage(next: number) {
+    setPage(next);
+    requestAnimationFrame(() => {
+      rows.current?.querySelector("button")?.focus({ preventScroll: true });
+      rows.current?.scrollIntoView({ block: "start" });
+    });
+  }
   const guide = useRef<HTMLElement>(null);
   const ready = !!season;
   // The route can finish navigating before the asynchronous guide is present.
@@ -66,7 +112,6 @@ export function Episodes({ show }: { show: Show }) {
         The episode guide hasn’t been announced yet.
       </p>
     );
-  const list = show.episodes.filter((e) => e.season === season.number);
   const seen = new Set(show.log.events.map((event) => event.episodeId));
   const hidden = (ep: ShowEpisode) =>
     settings.spoilers && !reveal && !seen.has(ep.id);
@@ -79,30 +124,70 @@ export function Episodes({ show }: { show: Show }) {
   const rating = show.reviews[seasonKey];
   const Icon = reveal ? EyeOff : Eye;
   const canLog = seasons.some((s) => s.aired > s.watched);
+  const art = showImage(season.poster, "small");
+  const info = seasonInfo(list);
   return (
-    <section ref={guide} id="episodes" className="scroll-mt-20">
+    <section
+      ref={guide}
+      id="episodes"
+      tabIndex={-1}
+      className="scroll-mt-20 outline-none"
+    >
       <SeasonPicker
         seasons={seasons}
         value={season.number}
         onChange={(number) => {
           setSelected(number);
-          setLimit(50);
+          setPage(
+            episodePage(
+              show.episodes.filter((e) => e.season === number),
+              show.next,
+            ),
+          );
           setReveal(false);
         }}
       />
-      <div className="my-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-secondary">
-          <span>{seasonProgress(season)}</span>
-          {rating?.rating && <RatingStars value={rating.rating} />}
-          {scores.length > 0 && (
-            <span>
-              Your episode average ·{" "}
-              {formatAverageRating(
-                scores.reduce((a, b) => a + b, 0) / scores.length,
-              )}{" "}
-              / 5
-            </span>
+      <div className="my-4 space-y-4">
+        <div className="flex items-center gap-4" aria-live="polite">
+          {art && (
+            <FadeImage
+              key={art}
+              src={art}
+              alt=""
+              loading="lazy"
+              className="aspect-2/3 w-14 shrink-0 rounded-sm object-cover"
+              fallback={null}
+            />
           )}
+          <div className="min-w-0 flex-1 space-y-2 text-xs text-fg-secondary">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="text-sm font-medium text-fg-primary [overflow-wrap:anywhere]">
+                {season.title || target.label}
+              </h3>
+              {info && <span className="tabular-nums">{info}</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{seasonProgress(season)}</span>
+              {rating?.rating && <RatingStars value={rating.rating} />}
+              {scores.length > 0 && (
+                <span>
+                  Your episode average ·{" "}
+                  {formatAverageRating(
+                    scores.reduce((a, b) => a + b, 0) / scores.length,
+                  )}{" "}
+                  / 5
+                </span>
+              )}
+            </div>
+            {!!season.aired && (
+              <ProgressBar
+                value={season.watched}
+                max={season.aired}
+                tone={season.watched === season.aired ? "sage" : "blue"}
+                label={seasonProgress(season)}
+              />
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2 max-sm:[&>button]:grow">
           {canLog && (
@@ -111,7 +196,7 @@ export function Episodes({ show }: { show: Show }) {
               Mark episodes watched
             </Button>
           )}
-          <Button size="sm" onClick={() => setReview(target)}>
+          <Button size="sm" onClick={() => setReview(true)}>
             {rating ? "Edit season review" : "Rate season"}
           </Button>
           {settings.spoilers && list.some((ep) => !seen.has(ep.id)) && (
@@ -129,8 +214,8 @@ export function Episodes({ show }: { show: Show }) {
           )}
         </div>
         {season.overview && !list.some(hidden) && (
-          <details>
-            <summary className="cursor-pointer py-1 text-xs text-fg-secondary pointer-coarse:py-3">
+          <details key={season.id}>
+            <summary className="cursor-pointer rounded-sm py-1 text-xs text-fg-secondary hover:text-fg-primary pointer-coarse:py-3">
               Season overview
             </summary>
             <Prose className="mt-2">{season.overview}</Prose>
@@ -141,13 +226,38 @@ export function Episodes({ show }: { show: Show }) {
             {rating.review}
           </p>
         )}
+        {pages > 1 && (
+          <Select
+            ariaLabel="Episode range"
+            value={String(current)}
+            options={Array.from({ length: pages }, (_, index) => {
+              const first = list[index * pageSize].number;
+              const last =
+                list[Math.min(list.length, (index + 1) * pageSize) - 1].number;
+              return {
+                value: String(index),
+                label:
+                  first === last
+                    ? "Episode " + first
+                    : "Episodes " + first + "–" + last,
+              };
+            })}
+            onChange={(event) => setPage(Number(event.target.value))}
+          />
+        )}
       </div>
-      <ol className="divide-y divide-glass-border">
-        {list.slice(0, limit).map((ep) => {
+      <ol
+        ref={rows}
+        start={offset + 1}
+        className="scroll-mt-20 divide-y divide-glass-border rounded-sm border border-glass-border empty:hidden"
+      >
+        {list.slice(offset, offset + pageSize).map((ep) => {
           const previous = byEpisode.get(ep.id);
           const future = !!ep.airDate && ep.airDate > today;
-          const src = hidden(ep) ? "" : showImage(ep.still, "small");
-          const title = titleFor(ep, hidden(ep));
+          const protectedEpisode = hidden(ep);
+          const src = protectedEpisode ? "" : showImage(ep.still, "small");
+          const title = titleFor(ep, protectedEpisode) || titleFor(ep, true);
+          const audience = protectedEpisode ? null : tmdbScore(ep);
           const scored = show.reviews["episode:" + ep.id];
           const SeenIcon = previous ? CircleCheck : Circle;
           const action = previous
@@ -159,7 +269,7 @@ export function Episodes({ show }: { show: Show }) {
               className="show-inset-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
             >
               <button
-                className="flex min-w-0 items-center gap-3 rounded-sm text-left only:col-span-full"
+                className="@container flex min-w-0 items-center gap-3 rounded-sm text-left only:col-span-full"
                 aria-label={"View " + code(ep) + " · " + title}
                 onClick={() => setDetails(ep.id)}
               >
@@ -168,6 +278,9 @@ export function Episodes({ show }: { show: Show }) {
                     <FadeImage
                       key={src}
                       src={src}
+                      srcSet={
+                        src + " 1x, " + showImage(ep.still, "poster") + " 2x"
+                      }
                       loading="lazy"
                       alt=""
                       className="absolute inset-0 h-full w-full object-cover"
@@ -177,14 +290,14 @@ export function Episodes({ show }: { show: Show }) {
                     <span>E{String(ep.number).padStart(2, "0")}</span>
                   )}
                 </div>
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   {ep.id === show.next?.id && (
                     <div className="type-caption text-accent-primary">
                       Up next
                     </div>
                   )}
                   <div className="text-sm [overflow-wrap:anywhere]">
-                    {!hidden(ep) && title !== titleFor(ep, true) && (
+                    {!protectedEpisode && title !== titleFor(ep, true) && (
                       <span className="mr-2 font-mono text-xs text-fg-secondary">
                         {ep.number}
                       </span>
@@ -196,11 +309,24 @@ export function Episodes({ show }: { show: Show }) {
                       {ep.airDate
                         ? displayDate(ep.airDate)
                         : "Air date pending"}
-                      {ep.runtime ? " · " + ep.runtime + "\u00a0min" : ""}
+                      {ep.runtime && (
+                        <span className="whitespace-nowrap">
+                          {" "}
+                          · {ep.runtime} min
+                        </span>
+                      )}
                     </span>
                     {scored?.rating && <RatingStars value={scored.rating} />}
                   </div>
                 </div>
+                {audience != null && (
+                  <span
+                    data-tooltip={audienceLabel(ep) ?? undefined}
+                    className="hidden shrink-0 text-xs tabular-nums text-fg-secondary @min-[30rem]:block"
+                  >
+                    TMDB {formatAverageRating(audience)}
+                  </span>
+                )}
               </button>
               {!future && (
                 <button
@@ -234,15 +360,34 @@ export function Episodes({ show }: { show: Show }) {
           );
         })}
       </ol>
+      {pages > 1 && (
+        <nav
+          aria-label="Episode pages"
+          className="mt-4 flex items-center justify-between gap-2"
+        >
+          <button
+            className={pagerControl}
+            disabled={current === 0}
+            onClick={() => moveToPage(current - 1)}
+          >
+            <ChevronLeft className="size-4" strokeWidth={1.5} /> Previous
+          </button>
+          <span className="text-xs tabular-nums text-fg-secondary">
+            {current + 1} / {pages}
+          </span>
+          <button
+            className={pagerControl}
+            disabled={current + 1 === pages}
+            onClick={() => moveToPage(current + 1)}
+          >
+            Next <ChevronRight className="size-4" strokeWidth={1.5} />
+          </button>
+        </nav>
+      )}
       {!list.length && (
         <p className="text-sm text-fg-secondary">
           No episodes announced for this season yet.
         </p>
-      )}
-      {list.length > limit && (
-        <Button className="mt-4" onClick={() => setLimit((n) => n + 50)}>
-          More episodes
-        </Button>
       )}
       {bulk && (
         <WatchDialog
@@ -257,7 +402,6 @@ export function Episodes({ show }: { show: Show }) {
           show={show}
           ep={episode}
           hide={hidden(episode)}
-          onReview={setReview}
           onClose={() => {
             setDetails(undefined);
             if (requested) {
@@ -271,8 +415,8 @@ export function Episodes({ show }: { show: Show }) {
       {review && (
         <ReviewEditor
           show={show}
-          target={review}
-          onClose={() => setReview(undefined)}
+          target={target}
+          onClose={() => setReview(false)}
         />
       )}
     </section>
@@ -280,25 +424,24 @@ export function Episodes({ show }: { show: Show }) {
 }
 
 type DialogProps = { show: Show; onClose: () => void };
-function EpisodeDialog({
+export function EpisodeDialog({
   show,
   ep,
   hide,
   onClose,
-  onReview,
 }: DialogProps & {
   ep: ShowEpisode;
   hide: boolean;
-  onReview: (r: ReviewTarget) => void;
 }) {
   const { act, today, busy } = useShows();
   const [reveal, setReveal] = useState(false);
   const [log, setLog] = useState(false);
+  const [review, setReview] = useState(false);
   const hidden = hide && !reveal;
   const key = "episode:" + ep.id;
   const score = show.reviews[key];
   const audience = audienceLabel(ep);
-  const title = titleFor(ep, hidden);
+  const title = titleFor(ep, hidden) || titleFor(ep, true);
   const history = show.log.events
     .filter((e) => e.episodeId === ep.id)
     .reverse();
@@ -329,6 +472,7 @@ function EpisodeDialog({
             {src && (
               <FadeImage
                 src={src}
+                srcSet={src + " 1x, " + showImage(ep.still, "wide") + " 2x"}
                 alt=""
                 className="aspect-video w-full rounded-sm object-cover"
                 fallback={null}
@@ -349,10 +493,7 @@ function EpisodeDialog({
               {current ? "Log a rewatch" : "Log watch"}
             </Button>
           )}
-          <Button
-            variant="ghost"
-            onClick={() => onReview({ key, label: code(ep) + " · " + title })}
-          >
+          <Button variant="ghost" onClick={() => setReview(true)}>
             {score ? "Edit episode review" : "Rate episode"}
           </Button>
           {score?.rating && <RatingStars value={score.rating} />}
@@ -409,6 +550,13 @@ function EpisodeDialog({
           single={ep}
           repeat={current}
           onClose={() => setLog(false)}
+        />
+      )}
+      {review && (
+        <ReviewEditor
+          show={show}
+          target={{ key, label: code(ep) + " · " + title }}
+          onClose={() => setReview(false)}
         />
       )}
     </Dialog>
@@ -528,8 +676,10 @@ function WatchDialog({
               aria-live="polite"
             >
               {selected.length
-                ? total(selected.length) + " to log."
-                : "No episodes selected."}{" "}
+                ? countLabel(selected.length, "episode") + " to log."
+                : range === "season"
+                  ? "No unwatched episodes have aired in this season. Choose another season."
+                  : "No episodes selected."}{" "}
               Only aired episodes you haven’t marked this time are included.
               {(range === "through" || range === "all") &&
                 " Specials are separate."}
@@ -568,7 +718,7 @@ function WatchDialog({
           {single
             ? "Save watch"
             : selected.length
-              ? "Log " + total(selected.length)
+              ? "Log " + countLabel(selected.length, "episode")
               : "Log episodes"}
         </Button>
       </DialogFooter>

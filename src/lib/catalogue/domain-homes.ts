@@ -16,6 +16,7 @@ import { mediaUrl } from "@/lib/s3/media-url";
 
 /** One record on a collection home, whatever its collection. */
 export interface DomainTile {
+  posterFrame?: import("@/lib/shows/types").ArtworkFrame;
   id: string;
   href: string;
   title: string;

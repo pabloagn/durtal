@@ -92,6 +92,8 @@ const details = series.extend({
     .array(z.looseObject({ english_name: z.string() }))
     .default([]),
   production_countries: z.array(company).default([]),
+  production_companies: z.array(company).default([]),
+  tagline: text,
   genres: z.array(company).default([]),
   networks: z.array(company).default([]),
   homepage: text,
@@ -182,10 +184,25 @@ const credits = z.looseObject({
 });
 const biography = person.extend({
   birthday: date.nullish(),
+  also_known_as: z.array(z.string()).nullish(),
+  deathday: date.nullish(),
+  place_of_birth: text,
   biography: text,
+  external_ids: z.object({ imdb_id: text }).nullish(),
+  images: z.object({
+    profiles: z.array(artwork.extend({
+      width: ordinal.nullish(),
+      height: ordinal.nullish(),
+    })).default([]),
+  }).nullish(),
   combined_credits: credits.omit({ id: true }),
 });
-const matches = z.looseObject({ results: z.array(person), ...pagination });
+const matches = z.looseObject({
+  results: z.array(person.extend({
+    known_for: z.array(z.object({ name: text, title: text })).nullish(),
+  })),
+  ...pagination,
+});
 
 const concurrent = new LookupSemaphore(6);
 const fullShow = [
@@ -355,6 +372,7 @@ export function tvMetadata(token: string, language = "en-US") {
           append_to_response:
             "combined_credits,external_ids,images,translations",
         },
+        false,
       );
     },
   };

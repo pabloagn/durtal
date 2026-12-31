@@ -11,7 +11,14 @@ const json = (body: unknown, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 export async function GET(request: Request) {
-  const detail = Number(new URL(request.url).searchParams.get("detail"));
+  const params = new URL(request.url).searchParams;
+  const detail = Number(params.get("detail"));
+  if (!Number.isSafeInteger(detail) || detail < 0 || detail > 2147483647)
+    return json({ error: "Invalid show." }, 400);
+  if (params.get("only") === "1")
+    return detail
+      ? json(await library(detail, detail))
+      : json({ error: "Choose a show." }, 400);
   return json(await library(detail));
 }
 export async function POST(request: Request) {

@@ -13,6 +13,47 @@ import {
 import { tracked } from "./fixture";
 import type { Show } from "@/lib/shows/types";
 
+it("links exact People identities, counts a multi-role credit once and keeps a selected region", () => {
+  const first = tracked();
+  const second = { ...tracked(), id: 89, title: "Other title" };
+  const director = first.credits[0];
+  first.credits = [director, { ...director, job: "Writer" }];
+  second.credits = [{ ...director, id: 89 }];
+  first.productionCompanies = ["Crew + Co."];
+  first.streaming = { GB: ["Stream & Co"], MX: ["One"] };
+  second.streaming = { MX: ["Stream & Co"] };
+  const data = [first, second];
+  const filters = {
+    credit: ["56"],
+    streaming: ["GB:Stream & Co"],
+    company: ["Crew + Co."],
+  };
+  const params = new URLSearchParams();
+  writeFilters(params, filters);
+  expect(readFilters(params, false)).toMatchObject(filters);
+  const groups = showGroups(data, [], false, filters, "MX");
+  expect(groups.find((g) => g.key === "credit")?.options).toEqual([
+    { label: director.name + " · Director · Example", value: "56", count: 1 },
+    { label: director.name + " · Director · Other title", value: "89", count: 1 },
+  ]);
+  expect(groups.find((g) => g.key === "streaming")?.options).toEqual([
+    { label: "One · MX", value: "MX:One", count: 1 },
+    { label: "Stream & Co · GB", value: "GB:Stream & Co", count: 1 },
+    { label: "Stream & Co · MX", value: "MX:Stream & Co", count: 1 },
+  ]);
+  for (const [key, values] of Object.entries(filters)) {
+    const url = new URL(
+      showFilterHref(key as ShowFilterKey, values[0]),
+      "https://example.org",
+    );
+    expect(
+      filterShows(data, readFilters(url.searchParams, false), "", "title"),
+    ).toEqual([first]);
+  }
+  expect(filterShows(data, filters, "crew", "recent")).toEqual([first]);
+  expect(filterShows(data, { credit: ["89"] }, "", "title")).toEqual([second]);
+});
+
 const shows: Show[] = [
   {
     ...tracked(),
