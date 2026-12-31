@@ -173,7 +173,7 @@ export function Sidebar({
           <CapAligned height={14} className="w-4">
             <Search className="mx-auto h-3.5 w-3.5" strokeWidth={1.5} />
           </CapAligned>
-          <span className={`sidebar-label ${rail ? "docked:invisible" : ""}`}>Search...</span>
+          <span className={`sidebar-label flex-1 docked:flex-initial ${rail ? "docked:invisible" : ""}`}>Search...</span>
           {/* A touch screen has no keyboard shortcut, held sideways too (SLN-1149) */}
           <kbd
             className={`ml-auto hidden font-mono text-micro text-fg-secondary ${
@@ -209,7 +209,7 @@ export function Sidebar({
                   <CapAligned height={16} className="w-4">
                     <Icon className="h-4 w-4" strokeWidth={1.5} />
                   </CapAligned>
-                  <span className={`sidebar-label ${rail ? "docked:invisible" : ""}`}>
+                  <span className={`sidebar-label flex-1 docked:flex-initial ${rail ? "docked:invisible" : ""}`}>
                     {label}
                   </span>
                 </Link>

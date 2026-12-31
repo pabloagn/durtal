@@ -452,7 +452,7 @@ dialog::backdrop {
   }
 }
 @utility sidebar-label {
-  @apply min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate;
+  @apply min-w-0 text-left [overflow-wrap:anywhere] docked:truncate;
 }
 
 /* Card parts that repeat on every card of a grid, one class each (page
