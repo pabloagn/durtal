@@ -66,6 +66,34 @@ describe("the palette's record groups", () => {
     expect(group("Taxonomy")?.querySelector("[cmdk-item]")?.textContent).toBe("Occultisme · Subjects");
   });
 
+  it("opens a matching person before shows found through a credit, but respects direct title searches", async () => {
+    const person = { id: "director", name: "Nicolas Winding Refn", href: "/people/refn", photo: null, roles: "Director" };
+    const show = { id: "cowboy", kind: "show", title: "Copenhagen Cowboy", year: 2023, creators: [person.name], href: "/shows/cowboy", cover: null };
+    mocks.search.mockResolvedValue({ ...result, people: [person], works: [show] });
+    await search("refn");
+    const lead = host.querySelector<HTMLElement>("[cmdk-item]")!;
+    expect(lead.dataset.value).toBe("person:director");
+    expect(lead.getAttribute("aria-selected")).toBe("true");
+    await act(async () => { lead.click(); });
+    expect(mocks.push).toHaveBeenCalledWith("/people/refn");
+    mocks.search.mockResolvedValue({ ...result, people: [person], works: [{ ...show, title: "Nicolas" }] });
+    await search("nicolas");
+    expect(host.querySelector('[cmdk-item][aria-selected="true"]')?.getAttribute("data-value")).toBe("work:cowboy");
+  });
+
+  it("offers the directory and an explicit cast lookup even without local results", async () => {
+    mocks.search.mockResolvedValue({ works: [], people: [], organizations: [], venues: [] });
+    await search("A & B");
+    const local = host.querySelector<HTMLElement>('[data-value="search:/people"]')!;
+    const external = host.querySelector<HTMLElement>('[data-value="search:tmdb-people"]')!;
+    expect(local.textContent).toContain("Search people for “A & B”");
+    expect(mocks.push).not.toHaveBeenCalled();
+    await act(async () => { local.click(); });
+    expect(mocks.push).toHaveBeenCalledWith("/people?q=A%20%26%20B");
+    await act(async () => { external.click(); });
+    expect(mocks.push).toHaveBeenCalledWith("/shows?view=discover&q=A%20%26%20B");
+  });
+
   it("uses the same whole initials as the person cards", async () => {
     mocks.search.mockResolvedValue({ ...result, people: [
       { id: "hindi", name: "प्रेमचंद", href: "/people/hindi", photo: null, roles: "Author" },

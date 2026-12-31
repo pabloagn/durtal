@@ -164,7 +164,7 @@ async function AuthorsContent({
 
     return {
       id: a.id,
-      slug: a.slug ?? "",
+      slug: a.slug ?? a.id,
       name: a.name,
       firstName: a.firstName ?? null,
       lastName: a.lastName ?? null,

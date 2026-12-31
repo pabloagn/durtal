@@ -28,6 +28,7 @@ import { buildAuthorFilterConditions } from "@/lib/actions/utils/author-filters"
 import {
   authorNameEquals,
   authorSearchCondition,
+  personSearchCondition,
   authorSearchRank,
 } from "@/lib/actions/utils/author-search";
 import type { NationalityOption } from "@/lib/utils/nationality-param";
@@ -84,7 +85,7 @@ export async function getAuthors(opts?: {
 
   // People of every collection; the collection filter narrows them
   const conditions: SQL[] = [...filterConditions];
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -292,7 +293,7 @@ export async function getAuthorCount(opts?: {
 
   // People of every collection; the collection filter narrows them
   const conditions: SQL[] = [...filterConditions];
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;

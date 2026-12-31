@@ -1,5 +1,7 @@
 "use server";
 
+import { personSearchCondition } from "./utils/author-search";
+import { visiblePersonDomain } from "@/lib/catalogue/person-boundary";
 import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { getTableName, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -160,68 +162,57 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
 }
 
 /** What a person is in the collections, by the roles they hold */
-const PERSON_ROLES: { kind: WorkKind; role: string; label: string; filter?: string }[] = [
-  { kind: "book", role: "author", label: "Writer" },
-  { kind: "film", role: "film.director", label: "Director", filter: "/films?director=" },
-  { kind: "film", role: "film.cast", label: "Cast", filter: "/films?cast=" },
-  ...CREDIT_ROLES.filter((role) => role.kind === "show").map(({ id, label, kind }) => ({ kind, role: id, label })),
-  { kind: "perfume", role: "perfume.perfumer", label: "Perfumer", filter: "/perfumes?perfumer=" },
-  { kind: "painting", role: "painting.painter", label: "Painter", filter: "/paintings?painter=" },
+const PERSON_ROLES = [
+  { role: "author", label: "Writer" },
+  ...CREDIT_ROLES.filter(({ kind }) => kind === "film" || kind === "show")
+    .map(({ id, label }) => ({ role: id, label })),
+  { role: "perfume.perfumer", label: "Perfumer" },
+  { role: "painting.painter", label: "Painter" },
 ];
 
 async function searchPeople(q: string) {
-  const match = textSearchCondition(sql`a.search_text`, q);
-  const alias = textSearchCondition(sql`pa.search_text`, q);
-  if (!match || !alias) return [];
+  const match = personSearchCondition(q, { id: sql`a.id`, names: sql`a.search_text` });
+  if (!match) return [];
   const rows = resultRows<{
     id: string;
     slug: string | null;
     name: string;
     photo: string | null;
-    isBook: boolean;
     roles: string[] | null;
     editionRole: string | null;
   }>(
     await db.execute(sql`select a.id, a.slug, a.name,
         coalesce((select coalesce(m.thumbnail_s3_key, m.s3_key) from media m where m.author_id = a.id and m.type = 'poster' and m.is_active
           order by m.created_at, m.id limit 1), a.photo_s3_key, (select 'tmdb:' || profile_path from show_people where person_id=a.id)) as photo,
-        exists (select 1 from person_domains pd where pd.person_id = a.id and pd.kind = 'book') as "isBook",
         array_remove(array[
           case when exists (select 1 from work_authors wa where wa.author_id = a.id) then 'author' end,
-          case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'film.director') then 'film.director' end,
-          case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'film.cast') then 'film.cast' end,
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'perfume.perfumer')
             or exists (select 1 from perfume_variant_perfumers p where p.person_id = a.id) then 'perfume.perfumer' end,
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'painting.painter') then 'painting.painter' end
-        ], null) || array(select distinct role_id from work_credits wc where wc.person_id=a.id and wc.role_id like 'show.%' and ${visibleWork(sql`wc.work_id`)}) as roles,
+        ], null) || array(select distinct role_id from work_credits wc where wc.person_id=a.id and (wc.role_id like 'show.%' or wc.role_id like 'film.%') and ${visibleWork(sql`wc.work_id`)}) as roles,
         (select ec.role from edition_contributors ec where ec.author_id = a.id
           group by ec.role order by count(*) desc, ec.role limit 1) as "editionRole"
       from authors a
-      where (${match} or exists (select 1 from person_aliases pa where pa.person_id = a.id and ${alias}))
-      order by ${textSearchRank(sql`a.search_text`, sql`a.name`, q)} desc, lower(a.name), a.id
-      limit ${PER_KIND * 3}`),
+      where ${match}
+        and (exists (select 1 from person_domains pd where pd.person_id = a.id
+               and pd.kind in ('book', 'show') and ${visiblePersonDomain})
+          or exists (select 1 from work_credits wc where wc.person_id = a.id and ${visibleWork(sql`wc.work_id`)})
+          or exists (select 1 from perfume_variant_perfumers p where p.person_id = a.id))
+      order by ${textSearchRank(sql`a.search_text`, sql`a.name`, q)} desc, lower(a.name),
+        exists (select 1 from work_credits wc where wc.person_id = a.id and ${visibleWork(sql`wc.work_id`)}) desc, a.id
+      limit ${PER_KIND}`),
   );
-  return rows
-    .flatMap((row) => {
-      const held = PERSON_ROLES.filter((r) => row.roles?.includes(r.role));
-      // Every person in a collection has their page (SLN-419); one without a
-      // slug falls back to their collection's list
-      const visible = held.length > 0 || row.isBook;
-      const href = !visible
-        ? null
-        : row.slug
-          ? `/people/${row.slug}`
-          : held.find((r) => r.filter)?.filter?.concat(row.id);
-      if (!href) return [];
-      // A translator or editor of an edition: their most frequent edition role
-      const labels = held.map((r) => r.label);
-      if (row.editionRole) {
-        const role = row.editionRole.replace(/_/g, " ");
-        labels.splice(row.roles?.includes("author") ? 1 : 0, 0, role.charAt(0).toUpperCase() + role.slice(1));
-      }
-      return [{ id: row.id, name: row.name, href, photo: row.photo, roles: [...new Set(labels)].join(" · ") }];
-    })
-    .slice(0, PER_KIND);
+  return rows.map((row) => {
+    const held = PERSON_ROLES.filter((r) => row.roles?.includes(r.role));
+    const href = `/people/${row.slug ?? row.id}`;
+    // A translator or editor of an edition: their most frequent edition role
+    const labels = held.map((r) => r.label);
+    if (row.editionRole) {
+      const role = row.editionRole.replace(/_/g, " ");
+      labels.splice(row.roles?.includes("author") ? 1 : 0, 0, role.charAt(0).toUpperCase() + role.slice(1));
+    }
+    return { id: row.id, name: row.name, href, photo: row.photo, roles: [...new Set(labels)].join(" · ") };
+  });
 }
 
 /** The roles an organization can hold outside publishing, and the list each leads to, if any */

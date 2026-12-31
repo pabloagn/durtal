@@ -8,7 +8,7 @@ import { authors } from "@/lib/db/schema";
 import { and, asc, isNotNull } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { buildAuthorFilterConditions } from "@/lib/actions/utils/author-filters";
-import { authorSearchCondition } from "@/lib/actions/utils/author-search";
+import { personSearchCondition } from "@/lib/actions/utils/author-search";
 import { mediaCrop, type MediaCrop } from "@/lib/utils/media-style";
 import { countryDisplayName } from "@/lib/utils/labels";
 import { mediaUrl } from "@/lib/s3/media-url";
@@ -50,7 +50,7 @@ export async function getAuthorsForTimeline(opts?: {
 
   const conditions: SQL[] = [bookPersonCondition, isNotNull(authors.birthYear), ...filterConditions];
 
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = and(...conditions);
@@ -103,7 +103,7 @@ export async function getAuthorsForTimeline(opts?: {
 
     items.push({
       id: row.id,
-      slug: row.slug ?? "",
+      slug: row.slug ?? row.id,
       name: row.name,
       birthYear,
       deathYear: row.deathYear ?? null,

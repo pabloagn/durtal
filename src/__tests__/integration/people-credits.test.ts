@@ -145,7 +145,7 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
   });
   it("searches canonical and alias names with bounded, domain-filtered counts", async () => {
     const first = await person();
-    await person("Another creator", ["perfume"]);
+    const second = await person("Another creator", ["perfume"]);
     expect(
       (await getPeople({ query: "cocteau" })).rows.map((p) => p.id),
     ).toEqual([first.id]);
@@ -154,6 +154,11 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
         (p) => p.id,
       ),
     ).toEqual([first.id]);
+    // Both have the alias "Le poète". The directory respects its active filters.
+    expect(await getAuthorCount({ search: "poete" })).toBe(2);
+    const filter = { search: "poete", filters: { collections: ["perfume"] } };
+    expect((await getAuthors(filter)).map((row) => row.id)).toEqual([second.id]);
+    expect(await getAuthorCount(filter)).toBe(1);
     expect((await getPeople({ limit: 1 })).total).toBe(2);
     expect((await getPeople({ limit: 1, offset: 1 })).rows).toHaveLength(1);
     // People lists everyone (SLN-419); the book views stay book-only

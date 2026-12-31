@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, asc, desc, eq, or, sql, count } from "drizzle-orm";
+import { and, asc, desc, eq, sql, count } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { uniqueConstraint } from "@/lib/db/errors";
 import { atomic } from "@/lib/db/atomic";
@@ -22,8 +22,7 @@ import {
   type CreatePersonInput,
   type UpdatePersonInput,
 } from "@/lib/validations/people";
-import { authorSearchCondition, authorSearchRank } from "./utils/author-search";
-import { textSearchCondition } from "./utils/text-search";
+import { personSearchCondition, authorSearchRank } from "./utils/author-search";
 import { generateAuthorSlug } from "@/lib/utils/slugify";
 import { uniqueSlug } from "@/lib/catalogue/slugs";
 import { defaultSortName } from "@/lib/utils/author-names";
@@ -64,17 +63,9 @@ const searchSchema = z.object({
 /** Shared identity search. A domain filters associations, never a person's gender. */
 export async function getPeople(input: z.input<typeof searchSchema> = {}) {
   const options = searchSchema.parse(input);
-  const aliasMatch = options.query
-    ? textSearchCondition(sql`pa.search_text`, options.query)
-    : undefined;
   const where = and(
     options.domain ? personDomainCondition(options.domain) : undefined,
-    options.query
-      ? or(
-          authorSearchCondition(options.query),
-          sql`exists (select 1 from person_aliases pa where pa.person_id = ${authors.id} and ${aliasMatch})`,
-        )
-      : undefined,
+    options.query ? personSearchCondition(options.query) : undefined,
   );
   const [rows, [total]] = await Promise.all([
     db.query.authors.findMany({
