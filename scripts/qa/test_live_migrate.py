@@ -98,6 +98,41 @@ class PureTests(unittest.TestCase):
         self.volatile.stop()
         self.temp.cleanup()
 
+    def test_stock_restore_omits_only_neon_column_versions_and_never_rewrites_data(self):
+        archive = self.root / 'archive'
+        metadata = b'ALTER TABLE ONLY public.show_details ALTER COLUMN work_id SET (pg_attver=915751888);'
+        keep = b'ALTER TABLE ONLY public.show_details ALTER COLUMN work_id SET (n_distinct=5);'
+        archive.write_bytes(b'PGDMP' + metadata)
+        calls = []
+
+        def docker(*args, stdin=None, data=None, **kwargs):
+            calls.append((args, stdin.read() if stdin else data))
+            return subprocess.CompletedProcess(args, 0, stdout=metadata + b'\n' + keep + b'\n')
+
+        live.local_restore(docker, 'scratch', 'user', 'db', archive)
+        self.assertIn('--section=pre-data', calls[0][0])
+        self.assertIn('ON_ERROR_STOP=1', calls[1][0])
+        self.assertEqual(calls[1][1], b'\n' + keep + b'\n')
+        self.assertIn('--section=data', calls[2][0])
+        self.assertIn('--section=post-data', calls[2][0])
+        self.assertIn('--exit-on-error', calls[2][0])
+        self.assertEqual(calls[0][1], calls[2][1])
+        self.assertEqual(archive.read_bytes(), b'PGDMP' + metadata)
+
+    def test_local_restore_stops_when_the_schema_fails(self):
+        archive = self.root / 'archive'
+        archive.write_bytes(b'PGDMP')
+        calls = []
+
+        def docker(*args, **kwargs):
+            calls.append(args)
+            sql = b'ALTER TABLE ONLY public.show_people ALTER COLUMN profile_path SET (pg_attver=123);'
+            return subprocess.CompletedProcess(args, int('psql' in args), stdout=sql)
+
+        with self.assertRaisesRegex(release.Refusal, 'schema did not restore'):
+            live.local_restore(docker, 'scratch', 'user', 'db', archive)
+        self.assertEqual(len(calls), 2)
+
     def test_pending_follows_drizzle_newest_row_rule(self):
         state = release.migration_state
         self.assertEqual(state(self.entries, None)[0], 'behind')

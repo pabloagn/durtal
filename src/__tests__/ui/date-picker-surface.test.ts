@@ -63,6 +63,26 @@ function escape(init: KeyboardEventInit = {}, code?: number) {
 const day = (date: string) => document.querySelector<HTMLButtonElement>(`[data-day="${date}"] button`)!;
 
 describe("calendar surface ownership", () => {
+  it("expands the inline calendar into the form, scrolls to it, and leaves the normal picker floating", () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      for (const inline of [true, false]) {
+        act(() => root.render(h(DatePicker, { id: "date", inline, value: "2026-10-16" })));
+        act(() => trigger().click());
+        const panel = document.getElementById(trigger().getAttribute("aria-controls")!)!;
+        expect(trigger().getAttribute("aria-expanded")).toBe("true");
+        expect(panel.contains(grid())).toBe(true);
+        expect(panel.classList.contains("absolute")).toBe(!inline);
+        expect(scroll.mock.contexts.includes(panel)).toBe(inline);
+        act(() => trigger().click());
+        expect(trigger().getAttribute("aria-expanded")).toBe("false");
+        expect(grid()).toBeNull();
+      }
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it("closes only the calendar first, restores its trigger, then closes a clean parent", async () => {
     open();
     act(() => day("2026-10-16").focus());

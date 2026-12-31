@@ -6,59 +6,60 @@ import { NumberTiles, RankList } from "@/components/reading/stats-parts";
 import { RatingStars } from "@/components/shared/rating";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { Button, buttonClass } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import type { ShowFilters } from "@/lib/shows/library-filters";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDuration } from "@/lib/ebooks/run-text";
 import { countLabel } from "@/lib/utils/format";
 import { diary, insights, type Entry } from "@/lib/shows/diary";
 import { useShows } from "./provider";
-import { Poster, displayDate, code, showHref } from "./common";
+import {
+  EpisodeList,
+  EpisodeListItem,
+  ShowFilterBar,
+  displayDate,
+  code,
+} from "./common";
 
 function DiaryRow({ entry }: { entry: Entry }) {
   const { show, episode, date, repeat } = entry;
   const review = show.reviews["episode:" + episode.id];
   const rating = show.log.episodeRatings[episode.id];
   return (
-    <li>
-      <Link
-        className="group flex items-center gap-3 py-3 sm:gap-5"
-        href={showHref(show) + "?episode=" + episode.id}
-      >
-        <div className="w-10 shrink-0">
-          <Poster hit={show} />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="truncate text-sm text-fg-primary group-hover:text-command">
-            {show.title}
-          </p>
-          <p className="type-caption truncate">
-            <span className="tabular-nums">{code(episode)}</span>
+    <EpisodeListItem show={show} episode={episode}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
+        <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+          <p className="type-item-title">{show.title}</p>
+          <p className="text-xs text-fg-secondary">
+            <span className="whitespace-nowrap tabular-nums">
+              {code(episode)}
+            </span>
             {episode.title && " · " + episode.title}
           </p>
           {review?.review && (
-            <p className="line-clamp-2 text-sm text-fg-secondary [overflow-wrap:anywhere]">
+            <p className="line-clamp-2 text-sm text-fg-secondary">
               {review.review}
             </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1 text-right">
-          {date && (
-            <time className="type-caption" dateTime={date}>
-              {displayDate(date)}
-            </time>
-          )}
-          {rating != null && <RatingStars value={rating} />}
-          {repeat && <span className="type-caption">Rewatch</span>}
-        </div>
-      </Link>
-    </li>
+        {(date || rating != null || repeat) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro text-fg-secondary sm:flex-col sm:items-end">
+            {date && <time dateTime={date}>{displayDate(date)}</time>}
+            {rating != null && <RatingStars value={rating} />}
+            {repeat && <span>Rewatch</span>}
+          </div>
+        )}
+      </div>
+    </EpisodeListItem>
   );
 }
 export function ShowDiary() {
   const { shows } = useShows();
-  const [year, setYear] = useState(""),
-    [filter, setFilter] = useState(""),
-    [limit, setLimit] = useState(40);
+  const [filters, setFilters] = useState<ShowFilters>({});
+  const [limit, setLimit] = useState(40);
+  function update(next: ShowFilters) {
+    setFilters(next);
+    setLimit(40);
+  }
   const all = diary(shows);
   if (!all.length)
     return (
@@ -79,8 +80,9 @@ export function ShowDiary() {
   );
   const selected = all.filter(
     (e) =>
-      (!year || (e.date?.slice(0, 4) ?? "unknown") === year) &&
-      (!filter || String(e.show.id) === filter),
+      (!filters.year?.length ||
+        filters.year.includes(e.date?.slice(0, 4) ?? "unknown")) &&
+      (!filters.show?.length || filters.show.includes(String(e.show.id))),
   );
   const stats = insights(selected);
   const groups = new Map<string, Entry[]>();
@@ -90,61 +92,62 @@ export function ShowDiary() {
     groups.get(month)!.push(entry);
   }
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <Select
-          compact
-          ariaLabel="Viewing year"
-          options={[
-            { label: "All years", value: "" },
-            ...years.map((value) => ({
+    <div className="@container space-y-6">
+      <ShowFilterBar
+        label="Viewing history filters"
+        groups={[
+          {
+            key: "year",
+            label: "Viewing year",
+            options: years.map((value) => ({
               value,
               label: value === "unknown" ? "Undated" : value,
             })),
-          ]}
-          value={year}
-          onChange={(e) => {
-            setYear(e.target.value);
-            setLimit(40);
-          }}
-        />
-        <div className="min-w-0 max-w-full sm:w-64">
-          <Select
-            ariaLabel="Viewing history by show"
-            options={[
-              { label: "All shows", value: "" },
-              ...shows
-                .filter((s) => s.log.events.length)
-                .sort((a, b) => a.title.localeCompare(b.title))
-                .map((s) => ({
-                  value: String(s.id),
-                  label: s.title + (s.archived ? " (removed)" : ""),
-                })),
-            ]}
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-              setLimit(40);
-            }}
-          />
-        </div>
-      </div>
+          },
+          {
+            key: "show",
+            label: "Show",
+            options: shows
+              .filter((s) => s.log.events.length)
+              .sort((a, b) => a.title.localeCompare(b.title))
+              .map((s) => ({
+                value: String(s.id),
+                label: s.title + (s.archived ? " (removed)" : ""),
+              })),
+          },
+        ]}
+        filters={filters}
+        onChange={update}
+      >
+        <p className="text-sm text-fg-secondary" aria-live="polite">
+          {filters.year?.length || filters.show?.length
+            ? countLabel(selected.length, "viewing")
+            : "All viewings"}
+        </p>
+      </ShowFilterBar>
       {selected.length ? (
         <>
-          <NumberTiles
-            tiles={[
-              { label: "Shows", value: String(stats.count) },
-              { label: "Viewings", value: String(selected.length) },
-              { label: "Rewatches", value: String(stats.repeats) },
-              {
-                label: stats.unknown ? "Known runtime" : "Time watched",
-                value: stats.runtime ? formatDuration(stats.runtime * 60) : "—",
-              },
-            ]}
-          />
+          <div data-show-totals="">
+            <NumberTiles
+              tiles={[
+                { label: "Shows", value: String(stats.count) },
+                { label: "Viewings", value: String(selected.length) },
+                { label: "Rewatches", value: String(stats.repeats) },
+                {
+                  label: stats.unknown ? "Known runtime" : "Time watched",
+                  value: stats.runtime
+                    ? formatDuration(stats.runtime * 60).replace(
+                        / (h|min)/g,
+                        "\u00a0$1",
+                      )
+                    : "—",
+                },
+              ]}
+            />
+          </div>
           {(stats.byGenre.length > 0 || stats.directors.length > 0) && (
             <details>
-              <summary className="cursor-pointer text-sm text-command pointer-coarse:py-3">
+              <summary className="cursor-pointer text-sm text-command-ink pointer-coarse:py-3">
                 Most watched genres and directors
               </summary>
               <div className="mt-4 grid gap-6 sm:grid-cols-2">
@@ -156,7 +159,7 @@ export function ShowDiary() {
                 />
               </div>
               {stats.unknown > 0 && (
-                <p className="type-caption">
+                <p className="type-caption mt-4">
                   {countLabel(stats.unknown, "viewing")} without a known
                   runtime.
                 </p>
@@ -175,36 +178,29 @@ export function ShowDiary() {
                     : "Undated"
                 }
               />
-              <ul className="divide-y divide-glass-border">
+              <EpisodeList>
                 {entries.map((entry) => (
                   <DiaryRow
                     key={entry.show.id + "-" + entry.eventId}
                     entry={entry}
                   />
                 ))}
-              </ul>
+              </EpisodeList>
             </section>
           ))}
           {selected.length > limit && (
-            <Button onClick={() => setLimit((n) => n + 40)}>
-              Earlier viewings
-            </Button>
+            <div className="flex justify-center">
+              <Button onClick={() => setLimit((n) => n + 40)}>
+                Earlier viewings
+              </Button>
+            </div>
           )}
         </>
       ) : (
         <EmptyState
           icon={BookOpen}
           title="No viewings match"
-          action={
-            <Button
-              onClick={() => {
-                setYear("");
-                setFilter("");
-              }}
-            >
-              Clear filters
-            </Button>
-          }
+          action={<Button onClick={() => update({})}>Clear filters</Button>}
         />
       )}
     </div>

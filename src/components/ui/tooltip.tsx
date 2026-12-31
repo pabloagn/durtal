@@ -133,8 +133,8 @@ function cutWithin(target: Element): HTMLElement | null {
 
 /** Where the tooltip goes: the asked side, else the opposite side if that fits */
 function place(anchor: DOMRect, tip: DOMRect, side: Side) {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = document.documentElement.clientHeight || window.innerHeight;
   const fits: Record<Side, boolean> = {
     top: anchor.top - GAP - tip.height >= EDGE,
     bottom: anchor.bottom + GAP + tip.height <= vh - EDGE,
@@ -143,14 +143,14 @@ function place(anchor: DOMRect, tip: DOMRect, side: Side) {
   };
   const opposite: Record<Side, Side> = { top: "bottom", bottom: "top", left: "right", right: "left" };
   const s = fits[side] || !fits[opposite[side]] ? side : opposite[side];
-  const clamp = (v: number, max: number) => Math.min(Math.max(v, EDGE), max - EDGE);
+  const clamp = (v: number, max: number) => Math.max(EDGE, Math.min(v, max - EDGE));
   if (s === "top" || s === "bottom")
     return {
       left: clamp(anchor.left + anchor.width / 2 - tip.width / 2, vw - tip.width),
-      top: s === "top" ? anchor.top - GAP - tip.height : anchor.bottom + GAP,
+      top: clamp(s === "top" ? anchor.top - GAP - tip.height : anchor.bottom + GAP, vh - tip.height),
     };
   return {
-    left: s === "left" ? anchor.left - GAP - tip.width : anchor.right + GAP,
+    left: clamp(s === "left" ? anchor.left - GAP - tip.width : anchor.right + GAP, vw - tip.width),
     top: clamp(anchor.top + anchor.height / 2 - tip.height / 2, vh - tip.height),
   };
 }
@@ -382,11 +382,11 @@ export function TooltipLayer() {
       id="app-tooltip"
       role="tooltip"
       popover="manual"
-      className="glass pointer-events-none fixed inset-auto m-0 max-w-80 overflow-visible border-0 bg-transparent px-2.5 py-1 text-xs text-fg-primary transition-opacity duration-150 starting:opacity-0"
+      className="glass pointer-events-none fixed inset-auto m-0 w-max max-w-[min(20rem,100%_-_1rem)] overflow-visible border-0 bg-transparent px-2.5 py-1 text-xs text-fg-primary transition-opacity duration-150 starting:opacity-0"
     >
       {tip && (
         <span className="flex items-center gap-2">
-          <span>{tip.text}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{tip.text}</span>
           {tip.keys && <KeyCombo keys={tip.keys} then={tip.then} />}
         </span>
       )}

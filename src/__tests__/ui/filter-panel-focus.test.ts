@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { FilterDropdown, type AnyFilterGroup } from "@/components/shared/filter-dropdown";
+import { acquireSurface } from "@/lib/ui/surface-state";
 
 // The hover and focus survey, items 1 to 3 (SLN-870): the shared Filter
 // panel's options showed no focus, Tab left it open over the page, and its
@@ -52,6 +53,38 @@ const open = () => host.querySelectorAll("label").length > 0;
 const focus = (el: HTMLElement) => act(() => el.focus());
 
 describe("the Filter panel and the keyboard", () => {
+  it("survives the dialog taking focus during a label press and takes Escape before its dialog", () => {
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    dialog.tabIndex = -1;
+    document.body.append(dialog);
+    dialog.append(host);
+    let closed = false;
+    const surface = acquireSurface(() => { closed = true; });
+    try {
+      render();
+      const trigger = button("Filter");
+      focus(trigger);
+      act(() => trigger.click());
+      focus(dialog);
+      expect(open()).toBe(true);
+      const box = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      focus(box);
+      const escape = () => act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      escape();
+      expect(open()).toBe(false);
+      expect(document.activeElement).toBe(trigger);
+      expect(closed).toBe(false);
+      escape();
+      expect(closed).toBe(true);
+    } finally {
+      surface.release();
+      dialog.remove();
+    }
+  });
+
   it("closes when the focus leaves it, as a menu does", () => {
     render();
     act(() => button("Filter").click());

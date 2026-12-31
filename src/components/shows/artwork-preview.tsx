@@ -76,7 +76,7 @@ export function ArtworkPreview({
   const reset = () => onChange(defaultFrame(kind));
 
   return (
-    <div className="space-y-2">
+    <div className="@container space-y-2">
       <div
         role="group"
         tabIndex={disabled ? -1 : 0}
@@ -162,7 +162,7 @@ export function ArtworkPreview({
             transitionProperty: "opacity",
           }}
           fallback={
-            <span className="absolute inset-0 grid place-items-center text-xs">
+            <span className="absolute inset-0 grid place-items-center p-2 text-center text-xs text-fg-secondary [overflow-wrap:anywhere]">
               Image unavailable
             </span>
           }
@@ -177,8 +177,8 @@ export function ArtworkPreview({
           Use arrow keys to move, plus and minus to zoom, or Home to reset.
         </span>
       </p>
-      <div className="mx-auto flex max-w-lg flex-wrap items-center justify-between gap-x-4">
-        <label className="flex min-w-32 flex-1 items-center gap-3 text-xs">
+      <div className="mx-auto flex max-w-lg items-center gap-3">
+        <label className="flex min-w-0 flex-1 items-center gap-3 text-xs">
           Zoom
           <input
             type="range"
@@ -192,17 +192,21 @@ export function ArtworkPreview({
             className="crop-range-slider min-w-12 flex-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-primary"
             onChange={(event) => adjustZoom(event.target.valueAsNumber)}
           />
-          <span className="tabular-nums text-fg-secondary">{percent}%</span>
+          <span className="w-12 shrink-0 text-right tabular-nums text-fg-secondary">
+            {percent}%
+          </span>
         </label>
         <Button
-          size="sm"
-          className="ml-auto -mr-2.5"
+          aria-label="Reset framing"
+          data-tooltip="Reset framing"
+          className="-mr-3"
           variant="ghost"
           disabled={disabled || sameFrame(frame, defaultFrame(kind))}
           onClick={reset}
         >
           <RotateCcw strokeWidth={1.5} />
-          Reset framing
+          <span className="hidden @min-[20rem]:inline">Reset framing</span>
+          <span className="@min-[20rem]:hidden">Reset</span>
         </Button>
       </div>
     </div>
