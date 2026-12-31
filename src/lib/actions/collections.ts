@@ -5,6 +5,7 @@ import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { createReadBatch } from "@/lib/db/read-query-batch";
 import { atomic } from "@/lib/db/atomic";
 import {
   addMembers,
@@ -680,8 +681,9 @@ export async function getCollectionsForWork(workId: string) {
   z.string().uuid().parse(workId);
   // One wave (SLN-1163): the collections are found by the same two
   // memberships the page lists, in subqueries, not after them
+  const reads = createReadBatch();
   const [memberships, asWork, found] = await Promise.all([
-    db
+    reads.read(db
       .select({
         collectionId: collectionEditions.collectionId,
         editionId: editions.id,
@@ -690,13 +692,13 @@ export async function getCollectionsForWork(workId: string) {
       })
       .from(collectionEditions)
       .innerJoin(editions, eq(editions.id, collectionEditions.editionId))
-      .where(eq(editions.workId, workId)),
+      .where(eq(editions.workId, workId))),
     // Collections that hold the work itself, with no edition chosen
-    db
+    reads.read(db
       .select({ collectionId: collectionWorks.collectionId })
       .from(collectionWorks)
-      .where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId))),
-    db.query.collections.findMany({
+      .where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId)))),
+    reads.read(db.query.collections.findMany({
       where: or(
         inArray(collections.id, db.select({ id: collectionWorks.collectionId }).from(collectionWorks).where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId)))),
         inArray(
@@ -715,7 +717,7 @@ export async function getCollectionsForWork(workId: string) {
       ],
       with: { media: activeArtwork },
       extras: { tally: collectionTallySql().as("tally") },
-    }),
+    })),
   ]);
   return found.map((collection) => ({
     ...counted(collection),
