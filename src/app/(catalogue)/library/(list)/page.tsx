@@ -96,6 +96,7 @@ async function LibraryContent({
     );
   }
 
+  const readerReturnTo = pageHref("/library", searchParams, page);
   const books = works.map((work) => {
     const firstEdition = work.editions[0];
     const primaryAuthor = work.workAuthors[0]?.author;
@@ -116,13 +117,15 @@ async function LibraryContent({
       : firstEdition?.updatedAt;
     // The default crop draws as no crop: it is not sent
     const coverCrop = activePoster ? mediaCrop(activePoster) : null;
+    const ebook = digital.get(work.id)?.read ?? null;
 
     return withoutEmpty({
       workId: work.id,
       slug: work.slug ?? "",
       title: work.title,
       authorName: primaryAuthor?.name ?? "Unknown",
-      authorNames: work.workAuthors.map((wa) => wa.author.name),
+      // Copy uses authorName for a single author. Preserve [] for anonymous works.
+      authorNames: work.workAuthors.length === 1 ? undefined : work.workAuthors.map((wa) => wa.author.name),
       coverUrl: coverS3Key
         ? mediaUrl(coverS3Key, { version: coverVersion })
         : null,
@@ -139,8 +142,8 @@ async function LibraryContent({
       isPoison: work.isPoison,
       isFavourite: work.isFavourite,
       primaryEditionId: firstEdition?.id ?? null,
-      ebook: digital.get(work.id)?.read ?? null,
-      readerReturnTo: pageHref("/library", searchParams, page),
+      ebook,
+      readerReturnTo: ebook ? readerReturnTo : undefined,
       reading: cardReadingOf(work),
     });
   });

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { ebookExists } from "@/lib/catalogue/record-exists";
+import { load } from "./load";
 
 export default async function RecordLayout({
   children,
@@ -9,6 +9,6 @@ export default async function RecordLayout({
   params: Promise<{ ebookId: string }>;
 }) {
   // Before the loading screen starts the response, so a missing eBook answers 404
-  if (!(await ebookExists((await params).ebookId))) notFound();
+  if (!(await load((await params).ebookId, false))) notFound();
   return children;
 }

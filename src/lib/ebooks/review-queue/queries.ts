@@ -1,4 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { getDb } from "@/lib/db";
 import type { Db } from "@/lib/catalogue/work-store";
 import { resultRows } from "@/lib/harmonization/store";
 import { serverEnv } from "@/lib/env";
@@ -108,22 +110,37 @@ function projectRow(raw: RawRow): ReviewQueueRow {
       sourcePath: typeof fileRow.source_path === "string" ? fileRow.source_path : null,
     })) };
 }
-export async function loadReviewQueue(conn: Db, params: ReviewParams): Promise<ReviewQueue & { languages: string[] }> {
+type QueueSnapshot = ReviewQueue["counts"] & {
+  languages: string[]; section: ReviewSectionKey | null; page: number; rows: RawRow[];
+};
+
+/** Counts and the chosen page must describe the same snapshot, even during a review. */
+export async function loadReviewQueue(
+  conn: { execute(query: SQL): PromiseLike<unknown> }, params: ReviewParams,
+): Promise<ReviewQueue & { languages: string[] }> {
   const filter = reviewFilterSql(params.filters);
-  const [countRow] = resultRows<Record<ReviewSectionKey, number> & { languages: string[] }>(await conn.execute(sql`select
+  // Prefer a requested nonempty section, otherwise the first with eBooks (SLN-684).
+  const preferred = (key: ReviewSectionKey) =>
+    sql`when totals.${sql.identifier(key)} > 0 then ${key}::text`;
+  const match = sql.join(REVIEW_SECTIONS.map(({ key }) =>
+    sql`(p.section = ${key} and (${reviewSectionSql(key)}))`), sql` or `);
+  const [snapshot] = resultRows<QueueSnapshot>(await conn.execute(sql`with totals as (select
     array(select distinct e.language ${from} where e.language is not null
       and (${sql.join(REVIEW_SECTIONS.map(({ key }) => reviewSectionSql(key)), sql` or `)}) order by e.language) as languages,
     ${sql.join(REVIEW_SECTIONS.map(({ key }) => sql`count(*) filter(where ${reviewSectionSql(key)})::integer as ${sql.identifier(key)}`), sql`, `)}
-    ${from} where ${filter}`));
-  const counts = Object.fromEntries(REVIEW_SECTIONS.map(({ key }) => [key, Number(countRow?.[key] ?? 0)])) as ReviewQueue["counts"];
-  const sections: ReviewQueue["sections"] = [];
-  // One section, one page of it: the named section, else the first with eBooks (SLN-684)
-  const key = params.section && counts[params.section] ? params.section
-    : REVIEW_SECTIONS.find((section) => counts[section.key])?.key;
-  const pages = key ? Math.ceil(counts[key] / REVIEW_PAGE_SIZE) : 1;
-  const page = Math.min(params.page, Math.max(1, pages));
-  if (key) {
-    const rows = resultRows<RawRow>(await conn.execute(sql`select e.id,e.title,e.subtitle,e.authors,e.language,
+    ${from} where ${filter}
+  ), chosen as (
+    select totals.*, case ${params.section ? preferred(params.section) : sql``}
+      ${sql.join(REVIEW_SECTIONS.map(({ key }) => preferred(key)), sql` `)} end as section
+    from totals
+  ), pager as (
+    select chosen.*, least(${params.page}::integer,
+      greatest(1, ceil((to_jsonb(chosen)->>chosen.section)::numeric / ${REVIEW_PAGE_SIZE})::integer)) as page
+    from chosen
+  )
+  select p.*, array_to_json(array(
+    select row_to_json(item) from (
+      select e.id,e.title,e.subtitle,e.authors,e.language,
       e.series,e.series_index::text as "seriesIndex",e.publisher,e.published_year as year,e.isbns,e.identifiers,
       e.match_state as state,e.match_tier as tier,${reviewTimestampSql(sql`e.updated_at`)} as "updatedAt",
       e.match_fingerprint as "matchFingerprint",
@@ -134,17 +151,28 @@ export async function loadReviewQueue(conn: Db, params: ReviewParams): Promise<R
       (select jsonb_build_object('id',d.id,'title',d.title) from ebooks d where d.id=e.duplicate_of_id) as duplicate,
       case when w.id is null then null else jsonb_build_object('id',w.id,'title',w.title,
         'slug',coalesce(w.slug,w.id::text),'status',w.catalogue_status) end as work
-      ${from} where ${filter} and ${reviewSectionSql(key)}
-      order by ${key === "automatic" ? sql`e.matched_at desc,` : sql``}
-        ${key === "not_in_durtal" ? sql`coalesce(e.author_sort,e.authors[1],''),` : sql``}
-        coalesce(e.title_sort,e.title),e.id limit ${REVIEW_PAGE_SIZE} offset ${(page - 1) * REVIEW_PAGE_SIZE}`));
-    sections.push({ key, rows: rows.map(projectRow) });
-  }
-  return { counts, sections, page, languages: countRow?.languages ?? [] };
+      ${from} where ${filter} and (${match})
+      order by case when p.section='automatic' then e.matched_at end desc,
+        case when p.section='not_in_durtal' then coalesce(e.author_sort,e.authors[1],'') end,
+        coalesce(e.title_sort,e.title),e.id
+      limit ${REVIEW_PAGE_SIZE} offset (p.page - 1) * ${REVIEW_PAGE_SIZE}
+    ) item
+  )) as rows from pager p`));
+  const { section, page, languages, rows, ...counts } = snapshot;
+  return { counts, page, languages, sections: section ? [{ key: section, rows: rows.map(projectRow) }] : [] };
 }
 export async function getReviewQueue(params: ReviewParams): Promise<ReviewQueue & { languages: string[] }> {
-  return withReadOnlyPlanningConnection(serverEnv().DATABASE_URL, (conn) => loadReviewQueue(conn, params),
-    { isolationLevel: "repeatable read" });
+  // This display read fits in one read-only HTTP transaction. Planning and saving
+  // still use the guarded review connection and recheck each record's version.
+  const client = getDb().$client;
+  return loadReviewQueue({
+    async execute(query) {
+      const compiled = new PgDialect().sqlToQuery(query);
+      const [rows] = await client.transaction([client.query(compiled.sql, compiled.params)],
+        { readOnly: true, isolationLevel: "RepeatableRead" });
+      return rows;
+    },
+  }, params);
 }
 export async function getReviewWorkOptions(workId: string, ebookId: string): Promise<ReviewWorkOptions> {
   return withReadOnlyPlanningConnection(serverEnv().DATABASE_URL, async (conn) => {

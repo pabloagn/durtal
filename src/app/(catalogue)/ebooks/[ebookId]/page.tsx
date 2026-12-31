@@ -1,12 +1,9 @@
-import { cache } from "react";
 import Link from "next/link";
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import sanitizeHtml from "sanitize-html";
-import { isUuid } from "@/lib/utils/uuid";
-import { DEVICE_COOKIE, isDeviceId } from "@/lib/reader/device";
-import { getEbookDetail, readableFiles } from "@/lib/ebooks/library-queries";
+import { load } from "./load";
+import { readableFiles } from "@/lib/ebooks/library-queries";
 import {
   ebookCoverImage,
   ebookPageCoverBase,
@@ -44,28 +41,15 @@ import { EbookFilesTable } from "@/components/ebooks/ebook-files-table";
 import { EbookPlaces } from "@/components/ebooks/ebook-places";
 import { EbookMarksExport } from "@/components/ebooks/ebook-marks-export";
 import { EbookHistory } from "@/components/ebooks/ebook-history";
-import { getEbookDecisions } from "@/lib/ebooks/review/history";
-import { getEbookMarkCounts } from "@/lib/ebooks/highlights";
-import { getLinkedBook } from "@/lib/ebooks/linked-book";
 type Props = {
   params: Promise<{ ebookId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
-/** Devices the Reading places section shows, and with "Show all devices" (SLN-665) */
-const DEVICES_SHOWN = 5;
-const DEVICES_ALL = 200;
 const plural = (count: number, word: string) =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
-const load = cache(async (id: string, allDevices: boolean) => {
-  if (!isUuid(id)) return null;
-  const device = (await cookies()).get(DEVICE_COOKIE)?.value;
-  return getEbookDetail(id.toLowerCase(), undefined, {
-    places: { deviceId: isDeviceId(device) ? device : null, devices: allDevices ? DEVICES_ALL : DEVICES_SHOWN },
-  });
-});
 const allDevicesOf = async (searchParams: Props["searchParams"]) => (await searchParams).places === "all";
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
-  const ebook = await load((await params).ebookId, await allDevicesOf(searchParams));
+  const ebook = (await load((await params).ebookId, await allDevicesOf(searchParams)))?.ebook;
   if (!ebook) return { title: "eBook not found" };
   // Named after its book, as a page under it (SLN-683)
   return { title: ebook.workTitle ? `${ebook.workTitle} · eBook` : ebook.title };
@@ -73,26 +57,21 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 export default async function EbookPage({ params, searchParams }: Props) {
   // A malformed id finds nothing: the layout answers it with eBook not found (SLN-864)
   const allDevices = await allDevicesOf(searchParams);
-  const ebook = await load((await params).ebookId, allDevices);
-  if (!ebook) notFound();
-  const [marks, decisions] = await Promise.all([getEbookMarkCounts(ebook.id), getEbookDecisions(ebook.id)]);
+  const data = await load((await params).ebookId, allDevices);
+  if (!data) notFound();
+  const { ebook, marks, decisions, linked, deviceId } = data;
   const markTotal = marks.highlights + marks.bookmarks;
-  const device = (await cookies()).get(DEVICE_COOKIE)?.value;
   const descriptor = continueTarget({
     ebookId: ebook.id,
     excluded: ebook.matchState === "excluded",
     preferredFileId: ebook.preferredFileId,
-    deviceId: isDeviceId(device) ? device : null,
+    deviceId,
     files: ebook.files,
     positions: ebook.positions,
   });
   const cover = ebookCoverImage(ebook, ebookPageCoverBase());
   const returnTo = `/ebooks/${ebook.id}`;
   // A linked eBook is a page under its book: titled after it, its own title kept as a note
-  const linked =
-    ebook.matchState === "linked" && ebook.instanceId
-      ? await getLinkedBook(ebook.instanceId)
-      : null;
   const book = linked
     ? { title: linked.title, authors: linked.authors, href: `/library/${linked.slug ?? linked.workId}` }
     : null;

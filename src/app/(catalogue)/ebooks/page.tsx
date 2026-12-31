@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cache } from "react";
 import { cookies } from "next/headers";
+import { batchedReads } from "@/lib/db/read-batch";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/layout/page-header";
 import { parseEbookLibraryParams } from "@/lib/ebooks/library-params";
@@ -51,11 +52,11 @@ export default async function EbooksPage({
   const params = parseEbookLibraryParams(search);
   const device = (await cookies()).get(DEVICE_COOKIE)?.value;
   const [books, counts, recent] = await Promise.all([
-    getEbooksPage(params),
-    getEbookLibraryCounts(params),
+    getEbooksPage(params, batchedReads),
+    getEbookLibraryCounts(params, batchedReads),
     params.state === "excluded"
       ? Promise.resolve([])
-      : getContinueReading(isDeviceId(device) ? device : null),
+      : getContinueReading(isDeviceId(device) ? device : null, batchedReads),
   ]);
   if (params.page > lastPage(counts.total, params.perPage))
     redirect(
