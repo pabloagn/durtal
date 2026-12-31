@@ -36,6 +36,20 @@ afterEach(() => {
 /** A 16px icon 5px below the text's cap centre (its centre at 14.5 against 9.5) */
 const ICON = `<svg class="lucide" data-box="16,6.5,16,16"></svg>`;
 
+it("keeps the section rail's entire hover area clear of cards and overlay scrollbars", () => {
+  const edge = document.documentElement.clientWidth;
+  document.body.innerHTML = `<nav data-dashboard-index data-box="${edge - 240},0,192,100"></nav>
+    <nav data-section-rail data-box="${edge - 44},160,24,96"></nav>`;
+  const rail = document.querySelector("[data-section-rail]")!;
+  expect(run().issues).toEqual([]);
+  rail.setAttribute("data-box", `${edge - 34},160,28,96`);
+  expect(run().issues).toMatchObject([{ where: "section rail to scrollbar" }]);
+  rail.setAttribute("data-box", `${edge - 54},160,24,96`);
+  expect(run().issues).toMatchObject([{ where: "section rail to content" }]);
+  rail.setAttribute("data-box", "0,0,0,0");
+  expect(run().issues).toEqual([]);
+});
+
 it("checks an icon in a button, marked decorative, beside the button's label", () => {
   document.body.innerHTML = `<button style="display:flex" data-box="0,0,160,20">${ICON.replace("<svg", "<svg data-decorative")}Order this book</button>`;
   expect(run().issues).toHaveLength(1);

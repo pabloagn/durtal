@@ -83,11 +83,11 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
     <>
       <nav
         aria-label={label}
-        className="section-rail group fixed right-1.5 top-1/2 z-30 hidden -translate-y-1/2 md:block pointer-coarse:hidden print:hidden"
+        className="section-rail group fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 md:pointer-fine:block print:hidden"
         data-section-rail=""
       >
         {/* The ticks: a picture of the outline. The names below carry it for a screen reader */}
-        <div aria-hidden="true" className="flex flex-col items-end gap-2.5 py-3 pl-3 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
+        <div aria-hidden="true" className="flex flex-col items-end gap-2.5 py-3 pl-2 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
           {sections.map((section, i) => (
             <span
               key={section.id}

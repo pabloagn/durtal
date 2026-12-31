@@ -121,6 +121,17 @@ html {
   }
 }
 
+/* Keep the dashboard centred, with room for the desktop outline on the
+   right: 20px clear of overlay scrollbars, a 24px target and 4px to the
+   cards. Widen the frame by both extra gutters to keep the same content
+   width on large screens. The index is present even while sections load. */
+@media screen and (width >= 48rem) and (pointer: fine) {
+  main > div:has([data-dashboard-index]) {
+    max-width: 75rem;
+    padding-inline: 3rem;
+  }
+}
+
 /* A page with the touch section pill (the dashboard's rail on phones and
    touch screens): a control reached with Tab stops above the pill, not
    under it (SLN-1070) */
