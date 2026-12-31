@@ -902,6 +902,10 @@ getMediaByType(ownerId: string, type: string, ownerType?: MediaOwnerType): Promi
 
 One owner's images of one type (`poster`, `background`, `gallery`), the active one first, then by `sortOrder`, newest first. `ownerType` defaults to `"work"`; an unknown owner is refused. The media manager (`src/components/media/media-manager-dialog.tsx`) loads each tab with it, for every kind of owner.
 
+### Image adjustments
+
+`getImagePresentation` returns the stored settings and a revision of the image and its settings. Send that revision with `saveImagePresentation` and use the returned revision for the next save. A concurrent change refuses the save and leaves the draft open. Tone and colour changes keep unchanged framing and image files intact. Edition covers retain their own versioned cover history.
+
 ### `createMedia(input)`
 
 ```typescript

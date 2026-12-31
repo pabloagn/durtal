@@ -11,12 +11,13 @@ vi.mock("@/lib/actions/image-adjustments", () => api);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/notifications/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { ImageAdjustmentEditor } from "@/components/media/image-adjustment-editor";
-import { DEFAULT_IMAGE_ADJUSTMENTS } from "@/lib/utils/image-adjustment-css";
+import { DEFAULT_IMAGE_ADJUSTMENTS, s3ImageSource } from "@/lib/utils/image-adjustment-css";
 
 const SOURCE = "/api/media/covers/a.jpg";
 const UPRIGHT = { cropX: 50, cropY: 50, cropZoom: 100, turn: 0, straighten: 0 };
 const presentation = (over: Record<string, unknown> = {}) => ({
   source: SOURCE,
+  revision: "a".repeat(32),
   preview: SOURCE,
   monochrome: false,
   settings: { ...DEFAULT_IMAGE_ADJUSTMENTS },
@@ -93,11 +94,17 @@ describe("image adjustment groups", () => {
       straighten.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect([...host.querySelectorAll("output")].at(-1)!.textContent).toBe("-3°");
-    api.saveImagePresentation.mockResolvedValue({ assetKey: "a", sources: [SOURCE], settings: { ...DEFAULT_IMAGE_ADJUSTMENTS } });
+    api.saveImagePresentation.mockResolvedValue({ revision: "b".repeat(32), assetKey: "a", sources: [SOURCE], settings: { ...DEFAULT_IMAGE_ADJUSTMENTS } });
     await act(async () => button("Save").click());
     expect(api.saveImagePresentation).toHaveBeenCalledWith(
       SOURCE,
-      expect.objectContaining({ crop: { ...UPRIGHT, turn: 270, straighten: -3 } }),
+      expect.objectContaining({ revision: "a".repeat(32), crop: { ...UPRIGHT, turn: 270, straighten: -3 } }),
+    );
+    await act(async () => button("Turn right").click());
+    await act(async () => button("Save").click());
+    expect(api.saveImagePresentation).toHaveBeenLastCalledWith(
+      s3ImageSource("a"),
+      expect.objectContaining({ revision: "b".repeat(32) }),
     );
   });
 
