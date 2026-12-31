@@ -309,6 +309,7 @@ describe.skipIf(!url)("series with PostgreSQL", () => {
         (r) => r.title,
       ),
     ).toEqual(["The Alexandria Quartet"]);
+    expect((await searchWorksForSeries("durrell justine")).map((w) => w.id)).toEqual([justine.id]);
     const found = await searchWorksForSeries("durrell");
     expect(found.map((w) => [w.title, w.seriesTitle, w.cover])).toEqual([
       ["Justine", "The Alexandria Quartet", "justine.webp"],
