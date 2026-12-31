@@ -63,7 +63,11 @@ function tvHit(t: TmdbRecord<"search">[number]): Hit {
     poster: imagePath(t.poster_path),
     backdrop: imagePath(t.backdrop_path),
     overview: t.overview ?? "",
-    score: t.vote_average || null,
+    score: t.vote_count === 0 ? null : t.vote_average || null,
+    votes: t.vote_count ?? undefined,
+    popularity: t.popularity ?? undefined,
+    firstAir: t.first_air_date ?? undefined,
+    originalLanguage: t.original_language || undefined,
     media: "tv",
   };
 }
@@ -79,16 +83,22 @@ function creditHit(work: Work): Hit {
     media: work.media_type,
   };
 }
-export async function searchShows(text: string, page = 1): Promise<ShowSearch> {
+export async function searchShows(
+  text: string,
+  page = 1,
+  feed: "trending" | "top_rated" | "popular" = "trending",
+): Promise<ShowSearch> {
   const source = client();
   const query = text.trim().replace(/\s+/g, " ");
   // Cache successful categories separately. Retrying a partial search only
   // requests the missing category, never replacing a result with an error.
-  const key = JSON.stringify([query.toLowerCase(), page]);
+  const key = JSON.stringify([query.toLowerCase(), page, query ? null : feed]);
   const titles = searchCache("shows:" + key, async () => {
     const result = query
       ? await source.searchShows(query, page)
-      : await source.trending(page);
+      : feed === "trending"
+        ? await source.trending(page)
+        : await source.ranked(feed, page);
     return { hits: result.results.map(tvHit), pages: result.total_pages ?? 1 };
   });
   const names = query
@@ -411,6 +421,7 @@ async function collect(
     const imdb = info.external_ids?.imdb_id;
     return {
       ...tvHit(info),
+      seriesType: info.type || undefined,
       originalTitle: info.original_name || info.name,
       overview: info.overview ?? "",
       backdrop: imagePath(info.backdrop_path),

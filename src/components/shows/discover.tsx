@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { HorizontalCarousel } from "@/components/shared/horizontal-carousel";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { normalizeSearchText } from "@/lib/utils/search-text";
 import type { ShowSearch } from "@/lib/shows/types";
 import { useShows } from "./provider";
@@ -14,6 +16,12 @@ import { LoadError, LoadingShows, useLookup } from "./common";
 import { ShowShelf } from "./cards";
 import { ShowPerson } from "./person";
 import { PersonCard } from "./person-card";
+
+const feeds = [
+  { value: "trending", label: "Trending" },
+  { value: "top_rated", label: "Top rated" },
+  { value: "popular", label: "Popular" },
+] as const;
 
 export function SearchField({
   value,
@@ -75,6 +83,8 @@ export function Discover({
   focus: boolean;
 }) {
   const { shows } = useShows();
+  const params = useSearchParams();
+  const feed = feeds.find((f) => f.value === params.get("feed")) ?? feeds[0];
   const [text, setText] = useState(initial);
   const [page, setPage] = useState(1);
   const [person, setPerson] = useState<number | null>(null);
@@ -91,7 +101,7 @@ export function Discover({
   const { data, error, retry } = useLookup<ShowSearch>(
     "/api/shows/search?page=" +
       page +
-      (query ? "&q=" + encodeURIComponent(query) : ""),
+      (query ? "&q=" + encodeURIComponent(query) : "&feed=" + feed.value),
     query ? 220 : 0,
   );
   const keyword = normalizeSearchText(query);
@@ -118,23 +128,50 @@ export function Discover({
     seed?.related.filter((hit) => !shows.some((s) => s.id === hit.id)) ?? [];
   return (
     <div className="space-y-8">
-      <SearchField
-        focus={focus}
-        label="Search shows, actors, writers, directors…"
-        placeholder="Search shows and people…"
-        value={text}
-        onChange={(v) => {
-          setText(v);
-          setPage(1);
-          const url = new URL(location.href);
-          if (v) url.searchParams.set("q", v);
-          else url.searchParams.delete("q");
-          // Keep the discovery view when clearing a palette search (/shows?q=…).
-          url.searchParams.set("view", "discover");
-          url.searchParams.delete("focus");
-          window.history.replaceState(null, "", url);
-        }}
-      />
+      <div className="@container">
+        <div
+          className={
+            query
+              ? ""
+              : "grid items-center gap-3 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto]"
+          }
+        >
+          <div className="min-w-0">
+            <SearchField
+              focus={focus}
+              label="Search shows, actors, writers, directors…"
+              placeholder="Search shows and people…"
+              value={text}
+              onChange={(v) => {
+                setText(v);
+                setPage(1);
+                const url = new URL(location.href);
+                if (v) url.searchParams.set("q", v);
+                else url.searchParams.delete("q");
+                // Keep the discovery view when clearing a palette search (/shows?q=…).
+                url.searchParams.set("view", "discover");
+                url.searchParams.delete("focus");
+                window.history.replaceState(null, "", url);
+              }}
+            />
+          </div>
+          {!query && (
+            <SegmentedControl
+              fill
+              ariaLabel="Discover shows"
+              options={feeds}
+              value={feed.value}
+              onChange={(value) => {
+                const url = new URL(window.location.href);
+                if (value === "trending") url.searchParams.delete("feed");
+                else url.searchParams.set("feed", value);
+                window.history.replaceState(null, "", url);
+                setPage(1);
+              }}
+            />
+          )}
+        </div>
+      </div>
       {local.length > 0 && <ShowShelf title="Your shows" hits={local} />}
       {data?.unavailable && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
@@ -169,8 +206,21 @@ export function Discover({
         <>
           {matches.length ? (
             <section>
-              <SectionHeading title={query ? "Shows" : "Trending this week"} />
-              <ShowShelf hits={matches} />
+              <SectionHeading
+                title={
+                  query
+                    ? "Shows"
+                    : feed.value === "trending"
+                      ? "Trending this week"
+                      : feed.label + " on TMDB"
+                }
+              />
+              <ShowShelf
+                hits={matches}
+                sort={
+                  !query && feed.value === "popular" ? "popularity" : undefined
+                }
+              />
             </section>
           ) : !local.length && !data.people.length && !data.unavailable ? (
             <EmptyState

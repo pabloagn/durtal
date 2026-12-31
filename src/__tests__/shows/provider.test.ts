@@ -19,6 +19,11 @@ const show = {
   id: 121,
   name: "A Series",
   first_air_date: "2023-11-10",
+  vote_average: 8.861,
+  vote_count: 2000,
+  popularity: 51.6,
+  original_language: "nl",
+  type: "Miniseries",
   created_by: [person],
   poster_path: "/default.jpg",
   backdrop_path: "/default-wide.jpg",
@@ -177,6 +182,14 @@ it("indexes exact cast, crew and guest episodes, limits the response to public m
   expect(res.status).toBe(200);
   const data: ShowData = await res.json();
   expect(data.extra).toBeUndefined();
+  expect(data).toMatchObject({
+    score: 8.861,
+    votes: 2000,
+    popularity: 51.6,
+    firstAir: "2023-11-10",
+    originalLanguage: "nl",
+    seriesType: "Miniseries",
+  });
   expect(JSON.stringify(data)).not.toContain("test-token");
   expect(JSON.stringify(data)).not.toContain("not for preview");
   expect(data.providers).toEqual({
@@ -426,4 +439,32 @@ it("keeps an episode with missing metadata, without making up air dates or accep
     { id: "339", title: "Episode 2", airDate: null },
   ]);
   await expect(fetchShow(712)).rejects.toThrow("Unexpected TMDB response");
+});
+
+it("pages separate ranked feeds and never substitutes a feed for a title search", async () => {
+  const fetch = vi.fn(async (url: URL) => {
+    expect(url.searchParams.get("page")).toBe("3");
+    return json({
+      results: [url.pathname.endsWith("/person") ? person : show],
+      total_pages: 42,
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  for (const feed of ["popular", "top_rated", "popular"]) {
+    const r = await discover(get("search?page=3&feed=" + feed));
+    expect(await r.json()).toMatchObject({
+      pages: 42,
+      page: 3,
+      shows: [{ score: 8.861, votes: 2000, popularity: 51.6 }],
+      people: [],
+    });
+  }
+  expect((await discover(get("search?page=3&feed=invalid"))).status).toBe(400);
+  await discover(get("search?page=3&feed=popular&q=search"));
+  expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual([
+    "/3/tv/popular",
+    "/3/tv/top_rated",
+    "/3/search/tv",
+    "/3/search/person",
+  ]);
 });

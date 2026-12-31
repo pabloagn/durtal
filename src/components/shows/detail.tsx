@@ -34,6 +34,9 @@ import { MarkToggle } from "@/components/books/mark-toggle";
 import { MARKS } from "@/lib/constants/marks";
 import { toast } from "@/lib/notifications/toast";
 import { countLabel } from "@/lib/utils/format";
+import { languageName } from "@/lib/utils/language";
+import { audienceLabel, popularityLabel } from "@/lib/shows/audience";
+import { regularSeasons } from "@/lib/shows/library-filters";
 import { showImage } from "@/lib/shows/image";
 import { artworkStyle } from "@/lib/shows/artwork";
 import type { ShowData, Show, Shelf } from "@/lib/shows/types";
@@ -91,7 +94,7 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
   const close = () => setEditor(undefined);
   const active = saved && !saved.archived ? saved : undefined;
   const backdrop = showImage(data.backdrop, "wide");
-  const seasons = data.seasons.filter((s) => s.number !== 0).length;
+  const seasons = regularSeasons(data);
   const subtitle = [
     data.year,
     seasons ? countLabel(seasons, "season") : null,
@@ -477,11 +480,15 @@ function ShowRecord({
       data.originalTitle !== data.title ? data.originalTitle : null,
     ],
     ["Status", data.status],
+    ["Format", data.seriesType],
+    ["Premiere", data.firstAir ? displayDate(data.firstAir) : null],
     ["Networks", data.networks.join(", ")],
     ["Genres", data.genres.join(" · ")],
     ["Countries", data.countries.join(" · ")],
-    ["Languages", data.languages.join(" · ")],
-    ["TMDB score", data.score ? data.score.toFixed(1) + " / 10" : null],
+    ["Original language", languageName(data.originalLanguage)],
+    ["Spoken languages", data.languages.join(" · ")],
+    ["TMDB score", audienceLabel(data)],
+    ["TMDB popularity", popularityLabel(data.popularity)],
   ];
   return (
     <RecordPanel>

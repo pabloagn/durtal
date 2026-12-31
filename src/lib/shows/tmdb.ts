@@ -21,6 +21,9 @@ const series = z.looseObject({
   backdrop_path: text,
   overview: text,
   vote_average: rating,
+  vote_count: ordinal.nullish(),
+  popularity: z.number().nonnegative().nullish(),
+  original_language: text,
 });
 const season = z.looseObject({
   id,
@@ -79,6 +82,7 @@ const pagination = { total_pages: ordinal.optional() };
 const tvResults = z.looseObject({ results: z.array(series), ...pagination });
 const details = series.extend({
   status: z.string(),
+  type: text,
   seasons: z.array(season),
   aggregate_credits: aggregate,
   created_by: z.array(person).default([]),
@@ -260,6 +264,11 @@ export function tvMetadata(token: string, language = "en-US") {
     },
     trending(page = 1, signal?: AbortSignal) {
       return read("trending/tv/week", tvResults, signal, paged(page));
+    },
+    ranked(list: "top_rated" | "popular", page = 1, signal?: AbortSignal) {
+      return read("tv/" + list, tvResults, signal, {
+        page: String(id.max(500).parse(page)),
+      });
     },
     show(showId: number, signal?: AbortSignal, full = false) {
       // TMDB filters artwork by language if language is specified. An

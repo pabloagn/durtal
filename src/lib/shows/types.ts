@@ -18,6 +18,10 @@ export interface Hit {
   backdrop?: string | null;
   overview?: string;
   score?: number | null;
+  votes?: number;
+  popularity?: number;
+  firstAir?: string;
+  originalLanguage?: string;
   job?: string;
   media?: "tv" | "movie" | "person";
 }
@@ -48,6 +52,7 @@ export interface ShowSeason {
   overview: string;
 }
 export interface ShowData extends Hit {
+  seriesType?: string;
   originalTitle: string;
   overview: string;
   backdrop: string | null;

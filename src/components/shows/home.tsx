@@ -11,11 +11,14 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SectionHeading } from "@/components/shared/section-heading";
+import { SortDirection } from "@/components/shared/entity-filters";
 import { countLabel } from "@/lib/utils/format";
+import { readCookie, writeCookie } from "@/lib/utils/preference-cookies";
 import {
   filterShows,
   readFilters,
   showGroups,
+  showOrder,
   showSorts,
   writeFilters,
   type ShowFilters,
@@ -233,8 +236,18 @@ function Library({ watchlist }: { watchlist: boolean }) {
     () => readFilters(params, watchlist),
     [params, watchlist],
   );
-  const sort =
-    showSorts.find((s) => s.value === params.get("sort"))?.value ?? "recent";
+  const sortCookie = watchlist
+    ? "durtal-shows-watchlist-sort"
+    : "durtal-shows-library-sort";
+  const [savedOrder] = useState(() => {
+    const saved = typeof document === "undefined" ? "" : readCookie(sortCookie);
+    const [field, direction] = (saved ?? "").split(":");
+    return showOrder(field, direction);
+  });
+  const { sort, order } =
+    params.has("sort") || params.has("order")
+      ? showOrder(params.get("sort"), params.get("order"))
+      : savedOrder;
   const selected = useMemo(
     () =>
       watchlist
@@ -246,17 +259,23 @@ function Library({ watchlist }: { watchlist: boolean }) {
     () => showGroups(selected, collections, watchlist, filters),
     [selected, collections, watchlist, filters],
   );
-  const matches = filterShows(selected, filters, query, sort);
+  const matches = filterShows(selected, filters, query, sort, order);
   const filtered =
     !!query || Object.values(filters).some((values) => values.length);
 
-  function update(next: ShowFilters, order = sort) {
+  function update(next: ShowFilters, field = sort, direction = order) {
     const url = new URL(window.location.href);
     writeFilters(url.searchParams, next);
-    if (order === "recent") url.searchParams.delete("sort");
-    else url.searchParams.set("sort", order);
+    url.searchParams.set("sort", field);
+    if (direction === showOrder(field).order) url.searchParams.delete("order");
+    else url.searchParams.set("order", direction);
     window.history.replaceState(null, "", url);
     setLimit(48);
+  }
+
+  function chooseOrder(next: ReturnType<typeof showOrder>) {
+    writeCookie(sortCookie, next.sort + ":" + next.order);
+    update(filters, next.sort, next.order);
   }
 
   if (!selected.length)
@@ -271,11 +290,11 @@ function Library({ watchlist }: { watchlist: boolean }) {
       <ShowFilterBar
         label="Show library controls"
         groups={groups}
-        sections={groups.map((group) => group.section)}
+        sections={[...new Set(groups.map((group) => group.section))]}
         filters={filters}
         onChange={update}
       >
-        <div className="col-span-full min-w-0 @min-[34rem]:col-span-1">
+        <div className="col-span-full min-w-0 @min-[36rem]:col-span-1">
           <SearchField
             value={query}
             onChange={(value) => {
@@ -285,11 +304,19 @@ function Library({ watchlist }: { watchlist: boolean }) {
             placeholder="Search titles, people, tags…"
           />
         </div>
-        <Select
-          ariaLabel="Sort shows"
-          value={sort}
-          options={showSorts}
-          onChange={(e) => update(filters, e.target.value)}
+        <div data-sort-menu="" className="min-w-0">
+          <Select
+            ariaLabel="Sort shows"
+            value={sort}
+            options={[...showSorts]}
+            onChange={(e) => chooseOrder(showOrder(e.target.value))}
+          />
+        </div>
+        <SortDirection
+          effectiveOrder={order}
+          onReverse={() =>
+            chooseOrder({ sort, order: order === "asc" ? "desc" : "asc" })
+          }
         />
       </ShowFilterBar>
       {matches.length ? (
@@ -297,7 +324,7 @@ function Library({ watchlist }: { watchlist: boolean }) {
           <p className="type-caption" aria-live="polite">
             {matches.length} {matches.length === 1 ? "show" : "shows"}
           </p>
-          <ShowShelf hits={matches.slice(0, limit)} />
+          <ShowShelf hits={matches.slice(0, limit)} sort={sort} />
           {limit < matches.length && (
             <div className="flex justify-center">
               <Button onClick={() => setLimit(limit + 48)}>Show more</Button>

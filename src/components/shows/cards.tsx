@@ -17,6 +17,10 @@ import {
 } from "@/components/books/cover-chip";
 import { showImage } from "@/lib/shows/image";
 import { artworkStyle } from "@/lib/shows/artwork";
+import { countLabel } from "@/lib/utils/format";
+import { formatAverageRating } from "@/lib/utils/rating";
+import { tmdbScore, popularityLabel } from "@/lib/shows/audience";
+import { regularSeasons, type ShowSort } from "@/lib/shows/library-filters";
 import type { Hit, Show } from "@/lib/shows/types";
 import {
   AddShow,
@@ -27,13 +31,47 @@ import {
   Progress,
   WatchNext,
   code,
+  displayDate,
   titleFor,
 } from "./common";
 import { useShows } from "./provider";
 import { EpisodeLink, WatchAll } from "./watch-all";
 
-export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
+function metric(hit: Hit, saved?: Show, sort?: ShowSort) {
+  switch (sort) {
+    case "popularity":
+      return hit.popularity == null
+        ? "No popularity data"
+        : "Popularity " + popularityLabel(hit.popularity);
+    case "next":
+      return saved?.upcoming?.airDate
+        ? displayDate(saved.upcoming.airDate)
+        : "No date set";
+    case "year":
+      if (hit.firstAir) return displayDate(hit.firstAir);
+      break;
+    case "seasons":
+      if (saved) return countLabel(regularSeasons(saved), "season");
+      break;
+    case "aired":
+      if (saved) return saved.aired.toLocaleString("en") + " aired";
+      break;
+  }
+  return hit.votes == null ? null : countLabel(hit.votes, "vote");
+}
+
+export function ShowCard({
+  hit,
+  saved,
+  sort,
+}: {
+  hit: Hit;
+  saved?: Show;
+  sort?: ShowSort;
+}) {
   const inLibrary = saved && !saved.archived;
+  const score = tmdbScore(hit);
+  const context = metric(hit, saved, sort);
   return (
     <article className={WORK_CARD}>
       <Link
@@ -71,6 +109,18 @@ export function ShowCard({ hit, saved }: { hit: Hit; saved?: Show }) {
           action={inLibrary ? <Star show={saved} /> : undefined}
         />
         <div className="flex flex-col items-start gap-2">
+          <div
+            data-show-score=""
+            className="flex w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-micro tabular-nums text-fg-secondary"
+          >
+            <span className="whitespace-nowrap">
+              TMDB{" "}
+              <span className="text-fg-primary">
+                {score == null ? "—" : formatAverageRating(score)}
+              </span>
+            </span>
+            {context && <span>{context}</span>}
+          </div>
           {inLibrary ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-micro text-fg-secondary [overflow-wrap:anywhere]">
@@ -94,16 +144,18 @@ export function ShowShelf({
   title,
   hits,
   href,
+  sort,
 }: {
   title?: string;
   hits: Hit[];
   href?: string;
+  sort?: ShowSort;
 }) {
   const { shows } = useShows();
   if (!hits.length) return null;
   const saved = new Map(shows.map((s) => [s.id, s]));
   const cards = hits.map((hit) => (
-    <ShowCard key={hit.id} hit={hit} saved={saved.get(hit.id)} />
+    <ShowCard key={hit.id} hit={hit} saved={saved.get(hit.id)} sort={sort} />
   ));
   return title ? (
     <section>

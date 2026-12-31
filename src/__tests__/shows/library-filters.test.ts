@@ -3,6 +3,7 @@ import {
   filterShows,
   readFilters,
   showGroups,
+  showOrder,
   writeFilters,
 } from "@/lib/shows/library-filters";
 import { tracked } from "./fixture";
@@ -135,5 +136,130 @@ describe("Shows library controls", () => {
     expect(
       showGroups([shows[2]], [], true, {}).some((g) => g.key === "status"),
     ).toBe(false);
+  });
+});
+
+describe("TMDB library order and facets", () => {
+  it("honours explicit direction, old saved links and safe defaults", () => {
+    expect(showOrder("score")).toEqual({ sort: "score", order: "desc" });
+    expect(showOrder("score", "asc")).toEqual({ sort: "score", order: "asc" });
+    expect(showOrder("reverse")).toEqual({ sort: "title", order: "desc" });
+    expect(showOrder("oldest")).toEqual({ sort: "year", order: "asc" });
+    expect(showOrder("next", "invalid")).toEqual({
+      sort: "next",
+      order: "asc",
+    });
+    expect(showOrder("unknown", "invalid")).toEqual({
+      sort: "recent",
+      order: "desc",
+    });
+  });
+  const ranked: Show[] = [
+    {
+      ...shows[0],
+      score: 8.212,
+      votes: 750,
+      popularity: 10.5,
+      firstAir: "2005-10-12",
+      originalLanguage: "fr",
+      seriesType: "Miniseries",
+    },
+    {
+      ...shows[1],
+      score: 8.212,
+      votes: 1400,
+      popularity: 8.999,
+      firstAir: "2005-10-13",
+      year: 2005,
+      originalLanguage: "en",
+      seriesType: "Scripted",
+    },
+    {
+      ...shows[2],
+      score: 8.214,
+      votes: 42,
+      popularity: 0,
+      firstAir: "2005-05-13",
+      year: 2005,
+      aired: 7,
+      originalLanguage: "en",
+      seasons: [{ ...shows[2].seasons[0], number: 0 }],
+      upcoming: { ...shows[0].episodes[0], airDate: "2027-01-01" },
+    },
+    {
+      ...tracked(),
+      id: 9,
+      title: "Unrated",
+      score: 0,
+      votes: 0,
+      year: null,
+      rating: null,
+      seasons: [...tracked().seasons, { ...tracked().seasons[0], number: 2 }],
+    },
+  ];
+  const order = (by: string, direction?: "asc" | "desc") =>
+    filterShows(ranked, {}, "", by, direction).map((s) => s.id);
+  it("uses full precision, votes for ties, and puts unrated shows last either way", () => {
+    expect(order("score")).toEqual([3, 2, 1, 9]);
+    expect(order("score", "asc")).toEqual([2, 1, 3, 9]);
+    expect(order("rating", "asc")).toEqual([3, 1, 2, 9]);
+    expect(order("votes")).toEqual([2, 1, 3, 9]);
+    expect(order("popularity")).toEqual([1, 2, 3, 9]);
+    expect(order("popularity", "asc")).toEqual([3, 2, 1, 9]);
+    expect(order("year")).toEqual([2, 1, 3, 9]);
+    expect(order("oldest")).toEqual([3, 1, 2, 9]);
+    expect(order("next")[0]).toBe(3);
+    expect(order("next", "desc")[0]).toBe(3);
+    expect(order("seasons")).toEqual([9, 2, 1, 3]);
+    expect(order("aired")[0]).toBe(3);
+    expect(ranked.map((s) => s.id)).toEqual([1, 2, 3, 9]);
+  });
+  it("uses the displayed score for bands, combining the user's chosen ranges", () => {
+    const data = [
+      ...ranked,
+      { ...ranked[0], id: 10, score: 7.987, votes: 100 },
+    ];
+    const filters = {
+      score: ["8–8.9"],
+      votes: ["100–499", "500–999"],
+      language: ["fr"],
+      broadcast: ["Ended"],
+      decade: ["2000s"],
+      seriesType: ["Miniseries"],
+      country: ["FR"],
+    };
+    expect(
+      filterShows(data, filters, "french", "votes").map((s) => s.id),
+    ).toEqual([1, 10]);
+    const params = new URLSearchParams("view=watchlist&sort=score&order=asc");
+    writeFilters(params, filters);
+    expect(readFilters(params, true)).toMatchObject(filters);
+    expect(params.get("order")).toBe("asc");
+    const labels = showGroups(data, [], false, {}).find(
+      (g) => g.key === "score",
+    )!.options;
+    expect(labels.map((o) => [o.label, o.count])).toEqual([
+      ["8–8.9", 4],
+      ["Unrated", 1],
+    ]);
+  });
+  it("sorts beyond the first page and retains missing scores without assigning a zero", () => {
+    const data = Array.from({ length: 125 }, (_, i) => ({
+      ...ranked[0],
+      id: i + 1,
+      score: i / 20 || null,
+    }));
+    expect(filterShows(data, {}, "", "score").map((s) => s.id)).toEqual(
+      data.map((s) => s.id).reverse(),
+    );
+    expect(filterShows(data, {}, "", "score", "asc").at(-1)?.id).toBe(1);
+    expect(
+      filterShows(
+        [{ ...ranked[0], votes: 0 }],
+        { score: ["Unrated"] },
+        "",
+        "score",
+      ),
+    ).toHaveLength(1);
   });
 });

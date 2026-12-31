@@ -1,4 +1,7 @@
 import { normalizeSearchText, searchTokens } from "@/lib/utils/search-text";
+import { languageName } from "@/lib/utils/language";
+import { formatAverageRating } from "@/lib/utils/rating";
+import { tmdbScore } from "./audience";
 import type { Show, ShowLibrary, Status } from "./types";
 
 export const statusLabels: Record<Status, string> = {
@@ -11,13 +14,84 @@ export const statusLabels: Record<Status, string> = {
   finished: "Completed",
 };
 export const showSorts = [
-  { value: "recent", label: "Recent" },
-  { value: "title", label: "Title A–Z" },
-  { value: "reverse", label: "Title Z–A" },
-  { value: "year", label: "Newest" },
-  { value: "oldest", label: "Oldest" },
+  { value: "recent", label: "Last updated" },
+  { value: "score", label: "TMDB score" },
+  { value: "votes", label: "TMDB votes" },
+  { value: "popularity", label: "Popularity" },
   { value: "rating", label: "My rating" },
-];
+  { value: "title", label: "Title" },
+  { value: "year", label: "Premiere" },
+  { value: "next", label: "Next air date" },
+  { value: "seasons", label: "Seasons" },
+  { value: "aired", label: "Aired episodes" },
+] as const;
+export type ShowSort = (typeof showSorts)[number]["value"];
+export type ShowOrder = "asc" | "desc";
+
+export function showOrder(value: string | null, direction?: string | null) {
+  // Keep saved links from the old paired menu options.
+  const legacy =
+    value === "oldest" ? "year" : value === "reverse" ? "title" : value;
+  const sort = showSorts.find((s) => s.value === legacy)?.value ?? "recent";
+  const order: ShowOrder =
+    direction === "asc" || direction === "desc"
+      ? direction
+      : value === "oldest" || value === "title" || sort === "next"
+        ? "asc"
+        : "desc";
+  return { sort, order };
+}
+
+export const regularSeasons = (s: Pick<Show, "seasons">) =>
+  s.seasons.filter((season) => season.number > 0).length;
+
+function sortValue(s: Show, key: ShowSort) {
+  switch (key) {
+    case "recent":
+      return s.updatedAt;
+    case "title":
+      return s.title;
+    case "score":
+      return tmdbScore(s);
+    case "rating":
+      return s.rating;
+    case "votes":
+      return s.votes;
+    case "popularity":
+      return s.popularity;
+    case "next":
+      return s.upcoming?.airDate;
+    case "year":
+      return s.firstAir || s.year?.toString();
+    case "seasons":
+      return regularSeasons(s);
+    case "aired":
+      return s.aired;
+  }
+}
+
+const bands = {
+  score: [
+    [9, "9–10"],
+    [8, "8–8.9"],
+    [7, "7–7.9"],
+    [6, "6–6.9"],
+    [0, "Below 6"],
+  ],
+  votes: [
+    [1000, "1,000+"],
+    [500, "500–999"],
+    [100, "100–499"],
+    [0, "Under 100"],
+  ],
+} as const;
+function band(key: keyof typeof bands, value?: number | null) {
+  if (value != null) {
+    const match = bands[key].find(([min]) => value >= min);
+    if (match) return match[1];
+  }
+  return key === "score" ? "Unrated" : "Unknown";
+}
 
 const marks = { favourite: "Favourites", anathema: "Anathema" };
 const filterNames = {
@@ -26,11 +100,27 @@ const filterNames = {
   mark: "Mark",
   collection: "List",
   tag: "Tag",
+  score: "TMDB score",
+  votes: "Votes",
+  decade: "Decade",
   network: "Network",
+  language: "Original language",
+  country: "Country",
+  seriesType: "Format",
+  broadcast: "Series status",
 };
 type Key = keyof typeof filterNames;
 export type ShowFilters = Record<string, string[]>;
 const keys = Object.keys(filterNames) as Key[];
+const sections: Partial<Record<Key, string>> = {
+  score: "TMDB",
+  votes: "TMDB",
+  decade: "Series",
+  seriesType: "Series",
+  broadcast: "Series",
+  language: "Origin",
+  country: "Origin",
+};
 
 function values(s: Show, key: Key) {
   switch (key) {
@@ -48,6 +138,23 @@ function values(s: Show, key: Key) {
       return s.tags;
     case "network":
       return s.networks;
+    case "score": {
+      // Match the one-decimal score printed on cards, sort on full precision.
+      const score = tmdbScore(s);
+      return [band(key, score && Number(formatAverageRating(score)))];
+    }
+    case "votes":
+      return [band(key, s.votes)];
+    case "decade":
+      return s.year ? [Math.floor(s.year / 10) * 10 + "s"] : [];
+    case "country":
+      return s.countries;
+    case "language":
+      return s.originalLanguage ? [s.originalLanguage] : [];
+    case "seriesType":
+      return s.seriesType ? [s.seriesType] : [];
+    case "broadcast":
+      return s.status ? [s.status] : [];
   }
 }
 
@@ -118,16 +225,32 @@ export function showGroups(
     const options = Array.from(counts, ([value, count]) => ({
       value,
       count,
-      label: Object.hasOwn(names[key] ?? {}, value)
-        ? names[key]![value]
-        : key === "collection"
-          ? "Unavailable list"
-          : value,
+      label:
+        key === "language"
+          ? languageName(value) || value
+          : Object.hasOwn(names[key] ?? {}, value)
+            ? names[key]![value]
+            : key === "collection"
+              ? "Unavailable list"
+              : value,
     }));
-    if (key !== "status" && key !== "mark")
+    if (key === "score" || key === "votes") {
+      const order: string[] = [
+        ...bands[key].map(([, label]) => label),
+        band(key, null),
+      ];
+      options.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
+    } else if (key === "decade")
+      options.sort((a, b) => b.value.localeCompare(a.value));
+    else if (key !== "status" && key !== "mark")
       options.sort((a, b) => a.label.localeCompare(b.label));
     return [
-      { key, label: filterNames[key], section: filterNames[key], options },
+      {
+        key,
+        label: filterNames[key],
+        section: sections[key] ?? filterNames[key],
+        options,
+      },
     ];
   });
 }
@@ -137,6 +260,7 @@ export function filterShows(
   filters: ShowFilters,
   query: string,
   sort: string,
+  direction?: ShowOrder,
 ) {
   const tokens = searchTokens(query);
   const active = keys.filter((key) => filters[key]?.length);
@@ -156,6 +280,9 @@ export function filterShows(
         show.originalTitle,
         show.year,
         ...show.networks,
+        ...show.countries,
+        languageName(show.originalLanguage),
+        show.seriesType,
         ...show.tags,
         ...show.genres,
       ].join(" "),
@@ -168,21 +295,25 @@ export function filterShows(
       return missing.every((token) => name.includes(token));
     });
   });
-  return matches.sort((a, b) => {
-    const title = a.title.localeCompare(b.title) || a.id - b.id;
-    switch (sort) {
-      case "title":
-        return title;
-      case "reverse":
-        return -title;
-      case "rating":
-        return (b.rating ?? -1) - (a.rating ?? -1) || title;
-      case "year":
-        return (b.year ?? 0) - (a.year ?? 0) || title;
-      case "oldest":
-        return (a.year ?? Infinity) - (b.year ?? Infinity) || title;
-      default:
-        return b.updatedAt.localeCompare(a.updatedAt) || title;
-    }
-  });
+  const { sort: key, order } = showOrder(sort, direction);
+  const sign = order === "asc" ? 1 : -1;
+  // Sort the whole filtered library before the UI cuts the first page.
+  return matches
+    .map((show) => ({ show, value: sortValue(show, key) }))
+    .sort(({ show: a, value: x }, { show: b, value: y }) => {
+      if (x == null && y != null) return 1;
+      if (x != null && y == null) return -1;
+      const delta =
+        typeof x === "number" && typeof y === "number"
+          ? x - y
+          : (x ?? "").toString().localeCompare((y ?? "").toString());
+      // For an equal score, show the one with more evidence first.
+      return (
+        sign * delta ||
+        (key === "score" ? (b.votes ?? 0) - (a.votes ?? 0) : 0) ||
+        a.title.localeCompare(b.title) ||
+        a.id - b.id
+      );
+    })
+    .map(({ show }) => show);
 }

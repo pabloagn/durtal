@@ -47,6 +47,33 @@
   flex-shrink: 0;
 }
 
+.shows [data-sort-menu] :global(.glass) {
+  min-width: 11rem;
+}
+
+.shows [data-show-controls] [role="tab"] > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .shows [data-sort-menu] [role="option"] {
+    min-height: 2.75rem;
+  }
+}
+
+@container (max-width: 20rem) {
+  .shows [data-show-controls]:has([data-sort-menu]) {
+    grid-template-columns: minmax(0, 1fr) auto 5.5rem;
+  }
+
+  .shows [data-sort-menu] [role="combobox"],
+  .shows [data-list-focus="filters"] {
+    padding-inline: 0.375rem;
+    font-size: var(--text-xs);
+  }
+}
+
 /* Give episode ranges and region choices their own space in the dialog's
    scroll area. An absolutely positioned menu can land behind its footer. */
 .shows dialog :global(.glass):has(> [role="listbox"]) {

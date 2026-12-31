@@ -68,6 +68,47 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
       await client!`select count(*)::int as n from editions where work_id=${s.workId}`,
     ).toMatchObject([{ n: 0 }]);
   });
+  it("projects ranking fields from earlier snapshots without sending the private provider payload", async () => {
+    const data = {
+      ...series,
+      id: 89,
+      score: 8.514,
+      extra: {
+        details: {
+          vote_count: 801,
+          popularity: 44.18,
+          first_air_date: "2005-03-02",
+          original_language: "it",
+          type: "Scripted",
+          secret: "private provider data",
+        },
+      },
+    };
+    await run({ type: "add", id: 89 }, undefined, data);
+    for (const detail of [undefined, 89]) {
+      const saved = (await library(detail, 89)).shows[0];
+      expect(saved).toMatchObject({
+        votes: 801,
+        score: 8.514,
+        popularity: 44.18,
+        firstAir: "2005-03-02",
+        originalLanguage: "it",
+        seriesType: "Scripted",
+      });
+      expect(saved.extra).toBeUndefined();
+      expect(JSON.stringify(saved)).not.toContain("private provider data");
+    }
+    const first = (await library(89, 89)).shows[0];
+    await run({ type: "refresh", id: 89 }, first.revision, {
+      ...data,
+      votes: 803,
+      popularity: 66,
+    });
+    expect((await library(89, 89)).shows[0]).toMatchObject({
+      votes: 803,
+      popularity: 66,
+    });
+  });
   it("saves and watches in one operation, without creating entries for unaired shows", async () => {
     const action = { type: "watchAll", id: 89 } as const;
     const data = { ...series, id: 89, title: "Another show", ended: false };

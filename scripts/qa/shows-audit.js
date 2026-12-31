@@ -41,7 +41,7 @@
   }
 
   for (const group of all("[data-show-controls]")) {
-    const fields = all('input[type=search], [role=combobox], [data-list-focus=filters]', group)
+    const fields = all('input[type=search], [role=combobox], [data-sort-direction], [data-list-focus=filters]', group)
       .filter((el) => !group.contains(el.closest(".glass"))).map(box);
     counts.controls += fields.length;
     for (const [i, field] of fields.entries()) {

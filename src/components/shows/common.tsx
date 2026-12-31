@@ -81,7 +81,7 @@ export function ShowFilterBar({
         className={
           "grid items-center gap-2 @min-[34rem]:gap-3 " +
           (sections
-            ? "grid-cols-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem]"
+            ? "grid-cols-[minmax(0,1fr)_auto_6.5rem] @min-[36rem]:grid-cols-[minmax(0,1fr)_11rem_auto_7rem]"
             : "grid-cols-[minmax(0,1fr)_7rem]")
         }
       >

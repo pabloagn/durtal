@@ -41,7 +41,18 @@ function selectShows(d: Db, id?: number, detail = 0) {
       archived: showDetails.archived,
       personal: showDetails.personal,
       revision: showDetails.revision,
-      data: sql<ShowData>`${showDetails.data} - 'extra'`,
+      // Older imports already have these fields in the private TMDB snapshot.
+      // Extract the small allowlist once, without returning the raw response
+      // or fetching the series again. New, projected fields take precedence.
+      data: sql<ShowData>`(
+        select jsonb_strip_nulls(jsonb_build_object(
+          'votes', vote_count, 'popularity', popularity, 'firstAir', first_air_date,
+          'originalLanguage', original_language, 'seriesType', type
+        ))
+        from jsonb_to_record(${showDetails.data} #> '{extra,details}') as details(
+          vote_count jsonb, popularity jsonb, first_air_date text, original_language text, type text
+        )
+      ) || (${showDetails.data} - 'extra')`,
       tags: sql<
         string[]
       >`coalesce((select json_agg(k.name order by k.name) from keywords k join work_keywords wk on k.id=wk.keyword_id where wk.work_id=${works.id}),'[]'::json)`,

@@ -20,6 +20,7 @@ import { Prose } from "@/components/shared/prose";
 import { FadeImage } from "@/components/shared/fade-image";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { formatAverageRating } from "@/lib/utils/rating";
+import { audienceLabel } from "@/lib/shows/audience";
 import { showImage } from "@/lib/shows/image";
 import type { Show, ShowEpisode } from "@/lib/shows/types";
 import { useShows } from "./provider";
@@ -296,6 +297,7 @@ function EpisodeDialog({
   const hidden = hide && !reveal;
   const key = "episode:" + ep.id;
   const score = show.reviews[key];
+  const audience = audienceLabel(ep);
   const title = titleFor(ep, hidden);
   const history = show.log.events
     .filter((e) => e.episodeId === ep.id)
@@ -331,6 +333,11 @@ function EpisodeDialog({
                 className="aspect-video w-full rounded-sm object-cover"
                 fallback={null}
               />
+            )}
+            {audience && (
+              <p className="text-xs tabular-nums text-fg-secondary">
+                TMDB {audience}
+              </p>
             )}
             {ep.overview && <Prose>{ep.overview}</Prose>}
           </>
