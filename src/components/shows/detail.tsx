@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ChevronDown,
@@ -34,9 +34,16 @@ import { MarkToggle } from "@/components/books/mark-toggle";
 import { MARKS } from "@/lib/constants/marks";
 import { toast } from "@/lib/notifications/toast";
 import { countLabel } from "@/lib/utils/format";
-import { languageName } from "@/lib/utils/language";
-import { audienceLabel, popularityLabel } from "@/lib/shows/audience";
-import { regularSeasons } from "@/lib/shows/library-filters";
+import { formatAverageRating } from "@/lib/utils/rating";
+import { tmdbScore, popularityLabel } from "@/lib/shows/audience";
+import {
+  audienceBand,
+  regularSeasons,
+  showFilterHref,
+  showFilterLabel,
+  spokenLanguages,
+  type ShowFilterKey,
+} from "@/lib/shows/library-filters";
 import { showImage } from "@/lib/shows/image";
 import { artworkStyle } from "@/lib/shows/artwork";
 import type { ShowData, Show, Shelf } from "@/lib/shows/types";
@@ -86,6 +93,40 @@ export function ShowDetail({ id }: { id: number }) {
   );
 }
 
+type FactLink = { hint?: string } & (
+  | { key: ShowFilterKey; value: string; label?: string }
+  | { href: string; label: string }
+);
+
+function factLinks(...items: FactLink[]) {
+  if (!items.length) return null;
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pointer-coarse:-my-2">
+      {items.map((item) => {
+        const href =
+          "href" in item ? item.href : showFilterHref(item.key, item.value);
+        return (
+          <Link
+            key={href}
+            href={href}
+            prefetch={false}
+            data-tooltip={item.hint}
+            className="text-command-ink inline-flex min-w-0 max-w-full items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
+            {"href" in item
+              ? item.label
+              : (item.label ?? showFilterLabel(item.key, item.value))}
+          </Link>
+        );
+      })}
+    </span>
+  );
+}
+
+function factsFor(key: ShowFilterKey, values: string[]) {
+  return [...new Set(values.filter(Boolean))].map((value) => ({ key, value }));
+}
+
 type Editor = "poster" | "backdrop" | "review" | "organise" | "remove";
 function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
   const { act, busy, settings } = useShows();
@@ -95,13 +136,15 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
   const active = saved && !saved.archived ? saved : undefined;
   const backdrop = showImage(data.backdrop, "wide");
   const seasons = regularSeasons(data);
-  const subtitle = [
-    data.year,
-    seasons ? countLabel(seasons, "season") : null,
-    ...data.genres.slice(0, 2),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const subtitle: FactLink[] = [];
+  if (data.year) subtitle.push({ key: "premiere", value: String(data.year) });
+  if (seasons)
+    subtitle.push({
+      key: "seasons",
+      value: String(seasons),
+      label: countLabel(seasons, "season"),
+    });
+  subtitle.push(...factsFor("genre", data.genres.slice(0, 2)));
   const seen = new Set(saved?.log.events.map((e) => e.episodeId));
   const hideCast =
     settings.spoilers &&
@@ -224,9 +267,9 @@ function ShowPage({ data, saved }: { data: ShowData; saved?: Show }) {
                 </DetailControls>
               )}
             </DetailTitleRow>
-            {subtitle && (
+            {subtitle.length > 0 && (
               <p className="text-xs leading-relaxed text-fg-secondary [overflow-wrap:anywhere]">
-                {subtitle}
+                {factLinks(...subtitle)}
               </p>
             )}
           </div>
@@ -474,21 +517,73 @@ function ShowRecord({
 }) {
   const { collections } = useShows();
   const lists = collections.filter((c) => show?.collectionIds.includes(c.id));
-  const facts = [
+  const score = tmdbScore(data);
+  const audience: FactLink[] = [];
+  if (score != null) {
+    const value = audienceBand("score", data);
+    audience.push({
+      key: "score",
+      value,
+      label: formatAverageRating(score) + " / 10",
+      hint: "TMDB score " + value,
+    });
+  }
+  if (data.votes) {
+    const value = audienceBand("votes", data);
+    audience.push({
+      key: "votes",
+      value,
+      label: countLabel(data.votes, "vote"),
+      hint: "TMDB votes " + value,
+    });
+  }
+  const facts: [string, ReactNode][] = [
     [
       "Original title",
       data.originalTitle !== data.title ? data.originalTitle : null,
     ],
-    ["Status", data.status],
-    ["Format", data.seriesType],
-    ["Premiere", data.firstAir ? displayDate(data.firstAir) : null],
-    ["Networks", data.networks.join(", ")],
-    ["Genres", data.genres.join(" · ")],
-    ["Countries", data.countries.join(" · ")],
-    ["Original language", languageName(data.originalLanguage)],
-    ["Spoken languages", data.languages.join(" · ")],
-    ["TMDB score", audienceLabel(data)],
-    ["TMDB popularity", popularityLabel(data.popularity)],
+    [
+      "Status",
+      data.status && factLinks({ key: "broadcast", value: data.status }),
+    ],
+    [
+      "Format",
+      data.seriesType &&
+        factLinks({ key: "seriesType", value: data.seriesType }),
+    ],
+    [
+      "Premiere",
+      data.firstAir &&
+        data.year != null &&
+        factLinks({
+          key: "premiere",
+          value: String(data.year),
+          label: displayDate(data.firstAir),
+          hint: "Premiered in " + data.year,
+        }),
+    ],
+    ["Networks", factLinks(...factsFor("network", data.networks))],
+    ["Genres", factLinks(...factsFor("genre", data.genres))],
+    ["Countries", factLinks(...factsFor("country", data.countries))],
+    [
+      "Original language",
+      data.originalLanguage &&
+        factLinks({ key: "language", value: data.originalLanguage }),
+    ],
+    [
+      "Spoken languages",
+      factLinks(...factsFor("spoken", spokenLanguages(data))),
+    ],
+    ["TMDB score", factLinks(...audience)],
+    [
+      "TMDB popularity",
+      data.popularity != null &&
+        factLinks({
+          href: "/shows?view=library&sort=popularity",
+          label: popularityLabel(data.popularity)!,
+          hint: "Sort shows by popularity",
+        }),
+    ],
   ];
   return (
     <RecordPanel>
@@ -512,10 +607,7 @@ function ShowRecord({
                     <Link
                       key={c.id}
                       className="row-chip show-chip"
-                      href={
-                        "/shows?view=library&list=" +
-                        encodeURIComponent("collection:" + c.id)
-                      }
+                      href={showFilterHref("collection", c.id)}
                     >
                       {c.name}
                     </Link>
@@ -530,10 +622,7 @@ function ShowRecord({
                     <Link
                       key={t}
                       className="row-chip show-chip"
-                      href={
-                        "/shows?view=library&list=" +
-                        encodeURIComponent("tag:" + t)
-                      }
+                      href={showFilterHref("tag", t)}
                     >
                       #{t}
                     </Link>
@@ -557,7 +646,7 @@ function ShowRecord({
           {facts.map(
             ([label, value]) =>
               value && (
-                <RecordField key={label} label={label!}>
+                <RecordField key={label} label={label}>
                   {value}
                 </RecordField>
               ),

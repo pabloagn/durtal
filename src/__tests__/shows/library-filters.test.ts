@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  audienceBand,
   filterShows,
   readFilters,
+  showFilterHref,
   showGroups,
   showOrder,
+  spokenLanguages,
   writeFilters,
+  type ShowFilterKey,
 } from "@/lib/shows/library-filters";
 import { tracked } from "./fixture";
 import type { Show } from "@/lib/shows/types";
@@ -56,6 +60,79 @@ const ids = (filters: Record<string, string[]>, query = "", sort = "title") =>
   filterShows(shows, filters, query, sort).map((s) => s.id);
 
 describe("Shows library controls", () => {
+  it("opens individual detail values as removable Library filters, including punctuation", () => {
+    const source = {
+      ...shows[0],
+      networks: ["HBO", "A&E + 日本 #1"],
+      genres: ["Drama", "Sci-Fi & Fantasy"],
+      countries: ["United Kingdom", "United States"],
+      status: "Returning Series",
+      seriesType: "Scripted",
+      originalLanguage: "en",
+      languages: ["French", "fr", "English"],
+      score: 7.994,
+      votes: 1500,
+    };
+    const cases: [ShowFilterKey, string][] = [
+      ["broadcast", "Returning Series"],
+      ["network", "A&E + 日本 #1"],
+      ["genre", "Sci-Fi & Fantasy"],
+      ["country", "United Kingdom"],
+      ["seriesType", "Scripted"],
+      ["language", "en"],
+      ["spoken", "fr"],
+      ["seasons", "1"],
+      ["premiere", "2005"],
+      ["score", audienceBand("score", source)],
+      ["votes", audienceBand("votes", source)],
+      ["tag", "Rain, snow"],
+      ["collection", "list:1"],
+    ];
+    const library = [source, { ...source, id: 77, archived: true }];
+    for (const [key, value] of cases) {
+      const url = new URL(showFilterHref(key, value), "https://example.org");
+      expect(url.pathname).toBe("/shows");
+      expect([...url.searchParams]).toEqual([
+        ["view", "library"],
+        [key, value],
+      ]);
+      const filters = readFilters(url.searchParams, false);
+      expect(filters.status).toEqual([]);
+      expect(filterShows(library, filters, "", "title")).toEqual([source]);
+      const group = showGroups(library, [], false, filters).find(
+        (g) => g.key === key,
+      );
+      expect(group?.options).toContainEqual(
+        expect.objectContaining({ value, count: 1 }),
+      );
+      writeFilters(url.searchParams, {});
+      expect(url.search).toBe("?view=library");
+    }
+  });
+  it("distinguishes spoken languages from original language and combines filters", () => {
+    const library = [
+      {
+        ...shows[0],
+        originalLanguage: "en",
+        languages: ["French", "fr", "English"],
+      },
+      { ...shows[1], originalLanguage: "fr", languages: ["fr"] },
+    ];
+    expect(spokenLanguages(library[0])).toEqual(["fr", "en"]);
+    expect(filterShows(library, { spoken: ["fr"] }, "", "title")).toHaveLength(
+      2,
+    );
+    expect(filterShows(library, { language: ["fr"] }, "", "title")).toEqual([
+      library[1],
+    ]);
+    expect(
+      filterShows(library, { spoken: ["fr"], network: ["HBO"] }, "", "title"),
+    ).toEqual([library[0]]);
+    expect(
+      showGroups(library, [], false, {}).find((g) => g.key === "spoken")
+        ?.options,
+    ).toContainEqual({ value: "fr", label: "French", count: 2 });
+  });
   it("combines options within a group and intersects groups without duplicates", () => {
     expect(
       ids({

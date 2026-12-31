@@ -22,6 +22,8 @@ Rank the full selection before pagination. Compare unrounded scores, use votes t
 
 Existing imports use the saved TMDB details. Only the fields needed for display and sorting leave the server. Discover offers weekly trends, top rated and popular series with separate caches. Typing a query searches titles and people across feeds.
 
+On a show page, each network, genre, country, language, format and broadcast status opens the matching Library filter. The header links the year, season count and genres. A premiere date filters by year. The score and vote links select their displayed ranges. Popularity opens the ranked Library. These links preserve the viewer's own sort preference and never edit viewing history.
+
 ## Completion notes
 
 Library, provider and database tests cover ordering, filtering, backward compatibility, feed isolation and private snapshot handling. The change requires no schema migration or reimport.

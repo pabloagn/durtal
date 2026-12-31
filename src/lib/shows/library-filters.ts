@@ -1,8 +1,8 @@
 import { normalizeSearchText, searchTokens } from "@/lib/utils/search-text";
-import { languageName } from "@/lib/utils/language";
+import { languageName, normalizeLanguage } from "@/lib/utils/language";
 import { formatAverageRating } from "@/lib/utils/rating";
 import { tmdbScore } from "./audience";
-import type { Show, ShowLibrary, Status } from "./types";
+import type { Show, ShowData, ShowLibrary, Status } from "./types";
 
 export const statusLabels: Record<Status, string> = {
   planned: "Watchlist",
@@ -85,6 +85,14 @@ const bands = {
     [0, "Under 100"],
   ],
 } as const;
+export function audienceBand(key: keyof typeof bands, data: ShowData) {
+  // Match the one-decimal score printed on cards, sort on full precision.
+  const score = tmdbScore(data);
+  const value =
+    key === "votes" ? data.votes : score && Number(formatAverageRating(score));
+  return band(key, value);
+}
+
 function band(key: keyof typeof bands, value?: number | null) {
   if (value != null) {
     const match = bands[key].find(([min]) => value >= min);
@@ -102,27 +110,54 @@ const filterNames = {
   tag: "Tag",
   score: "TMDB score",
   votes: "Votes",
-  decade: "Decade",
-  network: "Network",
-  language: "Original language",
-  country: "Country",
   seriesType: "Format",
   broadcast: "Series status",
+  seasons: "Seasons",
+  decade: "Decade",
+  premiere: "Premiere year",
+  network: "Network",
+  language: "Original language",
+  spoken: "Spoken language",
+  country: "Country",
 };
-type Key = keyof typeof filterNames;
+export type ShowFilterKey = keyof typeof filterNames;
 export type ShowFilters = Record<string, string[]>;
-const keys = Object.keys(filterNames) as Key[];
-const sections: Partial<Record<Key, string>> = {
+const keys = Object.keys(filterNames) as ShowFilterKey[];
+const sections: Partial<Record<ShowFilterKey, string>> = {
   score: "TMDB",
   votes: "TMDB",
-  decade: "Series",
+  decade: "Premiere",
+  premiere: "Premiere",
+  seasons: "Series",
   seriesType: "Series",
   broadcast: "Series",
   language: "Origin",
+  spoken: "Origin",
   country: "Origin",
 };
 
-function values(s: Show, key: Key) {
+export function showFilterHref(key: ShowFilterKey, value: string) {
+  const params = new URLSearchParams({ view: "library" });
+  writeFilters(params, { [key]: [value] });
+  return "/shows?" + params;
+}
+
+export function showFilterLabel(key: ShowFilterKey, value: string) {
+  return key === "language" || key === "spoken"
+    ? languageName(value) || value
+    : value;
+}
+
+// TMDB can supply English names or just language codes for the same field.
+export function spokenLanguages(show: ShowData) {
+  return [
+    ...new Set(
+      show.languages.filter(Boolean).map((v) => normalizeLanguage(v) ?? v),
+    ),
+  ];
+}
+
+function values(s: Show, key: ShowFilterKey) {
   switch (key) {
     case "status":
       return [s.archived ? "archived" : s.statusLabel];
@@ -138,19 +173,21 @@ function values(s: Show, key: Key) {
       return s.tags;
     case "network":
       return s.networks;
-    case "score": {
-      // Match the one-decimal score printed on cards, sort on full precision.
-      const score = tmdbScore(s);
-      return [band(key, score && Number(formatAverageRating(score)))];
-    }
+    case "score":
     case "votes":
-      return [band(key, s.votes)];
+      return [audienceBand(key, s)];
     case "decade":
       return s.year ? [Math.floor(s.year / 10) * 10 + "s"] : [];
+    case "premiere":
+      return s.year ? [String(s.year)] : [];
+    case "seasons":
+      return [String(regularSeasons(s))];
     case "country":
       return s.countries;
     case "language":
       return s.originalLanguage ? [s.originalLanguage] : [];
+    case "spoken":
+      return spokenLanguages(s);
     case "seriesType":
       return s.seriesType ? [s.seriesType] : [];
     case "broadcast":
@@ -194,7 +231,7 @@ export function showGroups(
   watchlist: boolean,
   filters: ShowFilters,
 ) {
-  const names: Partial<Record<Key, Record<string, string>>> = {
+  const names: Partial<Record<ShowFilterKey, Record<string, string>>> = {
     status: { ...statusLabels, archived: "Removed" },
     mark: marks,
     collection: Object.fromEntries(collections.map((c) => [c.id, c.name])),
@@ -225,14 +262,11 @@ export function showGroups(
     const options = Array.from(counts, ([value, count]) => ({
       value,
       count,
-      label:
-        key === "language"
-          ? languageName(value) || value
-          : Object.hasOwn(names[key] ?? {}, value)
-            ? names[key]![value]
-            : key === "collection"
-              ? "Unavailable list"
-              : value,
+      label: Object.hasOwn(names[key] ?? {}, value)
+        ? names[key]![value]
+        : key === "collection"
+          ? "Unavailable list"
+          : showFilterLabel(key, value),
     }));
     if (key === "score" || key === "votes") {
       const order: string[] = [
@@ -240,7 +274,9 @@ export function showGroups(
         band(key, null),
       ];
       options.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
-    } else if (key === "decade")
+    } else if (key === "seasons")
+      options.sort((a, b) => Number(a.value) - Number(b.value));
+    else if (key === "decade" || key === "premiere")
       options.sort((a, b) => b.value.localeCompare(a.value));
     else if (key !== "status" && key !== "mark")
       options.sort((a, b) => a.label.localeCompare(b.label));
