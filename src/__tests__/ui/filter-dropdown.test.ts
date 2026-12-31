@@ -89,6 +89,51 @@ describe("FilterDropdown", () => {
   const countLine = () =>
     [...host.querySelectorAll("p")].map((p) => p.textContent).find((t) => t?.includes("shown")) ?? null;
 
+  it("keeps Done in view when a group expands without fighting manual scrolling", () => {
+    const observed = new Set<Element>();
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe(element: Element) { observed.add(element); }
+      disconnect() { observed.clear(); }
+    });
+    try {
+      render({ groups: [{ key: "year", label: "Year", options: [] }, ...groups] });
+      click(button("Filter"));
+      const panel = host.querySelector<HTMLElement>("[data-filter-panel]")!;
+      expect(observed.has(panel)).toBe(true);
+      const scroll = vi.fn();
+      panel.scrollIntoView = scroll;
+      let height = 100;
+      panel.getBoundingClientRect = () => new DOMRect(16, innerHeight - 150, 288, height);
+      resize();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(button("Cast")?.getAttribute("aria-expanded")).toBe("false");
+      const group = button("Cast")!.parentElement!;
+      const pane = group.parentElement!;
+      pane.getBoundingClientRect = () => new DOMRect(16, 100, 288, 200);
+      group.getBoundingClientRect = () => new DOMRect(16, 260, 288, 420);
+      const measure = vi.spyOn(HTMLLabelElement.prototype, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(16, 352, 288, 44));
+      click(button("Cast"));
+      measure.mockRestore();
+      expect(pane.scrollTop).toBe(160);
+      expect(button("Cast")?.getAttribute("aria-expanded")).toBe("true");
+      height = 400;
+      resize();
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+      resize();
+      height = 320;
+      resize();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      click(button("Done"));
+      expect(observed.has(panel)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lists 200 options of a long group and says how many there are", () => {
     render();
     click(button("Filter"));

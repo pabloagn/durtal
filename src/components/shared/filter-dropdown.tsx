@@ -194,9 +194,21 @@ export function FilterDropdown({
     });
   }, [groups]);
 
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  // On a short screen an expanded group can start just above Done. Scroll
+  // only the options pane and keep its heading visible above the choices.
+  const openingGroup = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const group = openingGroup.current;
+    openingGroup.current = null;
+    const pane = group?.parentElement;
+    if (!group || !pane) return;
+    const first = group.querySelector("label, [role=slider]") ?? group.querySelector("input");
+    if (!first) return;
+    const viewport = pane.getBoundingClientRect();
+    if (first.getBoundingClientRect().bottom > viewport.bottom) {
+      pane.scrollTop += Math.max(0, group.getBoundingClientRect().top - viewport.top);
+    }
+  }, [expandedGroups]);
 
   const activeCount =
     Object.values(activeFilters).reduce((sum, vals) => sum + vals.length, 0) +
@@ -281,13 +293,14 @@ export function FilterDropdown({
 
   // The panel hangs from the button's right edge; on a narrow window it
   // moves sideways to stay EDGE px inside it, and the page scrolls to show
-  // all of it when it reaches below the window. It places itself again when
-  // the button moves (a count badge, the sidebar folding) or the window
-  // changes size.
+  // all of it when it reaches below the window. An expanded group can
+  // push Done off screen even when the button hasn't moved.
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const button = containerRef.current;
     if (!open || !panel || !button) return;
+    let previousHeight = 0;
+    let previousViewport = window.innerHeight;
     const place = () => {
       // The window's width without its scrollbar: 100vw counts a classic scrollbar
       const width = document.documentElement.clientWidth;
@@ -297,10 +310,15 @@ export function FilterDropdown({
       const right = width - EDGE;
       const shift = rect.left < EDGE ? EDGE - rect.left : rect.right > right ? right - rect.right : 0;
       if (shift) panel.style.translate = `${shift}px 0`;
-      return rect;
+      // Leave manual scrolling alone when the panel shrinks or only moves sideways.
+      const needsRoom = rect.height > previousHeight || window.innerHeight < previousViewport;
+      previousHeight = rect.height;
+      previousViewport = window.innerHeight;
+      if (needsRoom && rect.bottom > window.innerHeight) panel.scrollIntoView({ block: "nearest" });
     };
-    if (place().bottom > window.innerHeight) panel.scrollIntoView({ block: "nearest" });
-    const observer = new ResizeObserver(() => place());
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
     observer.observe(button);
     if (button.parentElement) observer.observe(button.parentElement);
     window.addEventListener("resize", place);
@@ -424,6 +442,7 @@ export function FilterDropdown({
       {open && (
         <div
           ref={panelRef}
+          data-filter-panel=""
           className={`glass absolute right-0 top-full z-50 mt-1.5 ${
             sections ? "w-[34rem] overflow-hidden" : "min-w-56"
           }`}
@@ -499,7 +518,11 @@ export function FilterDropdown({
                       {/* Collapsible group header */}
                       <button
                         type="button"
-                        onClick={() => toggleGroup(group.key)}
+                        aria-expanded={isExpanded}
+                        onClick={(event) => {
+                          if (!isExpanded) openingGroup.current = event.currentTarget.parentElement;
+                          setExpandedGroups((prev) => ({ ...prev, [group.key]: !isExpanded }));
+                        }}
                         className="flex w-full items-center justify-between px-3 pb-1 pt-2.5 text-left pointer-coarse:min-h-11"
                       >
                         <div className="flex items-center gap-1.5">

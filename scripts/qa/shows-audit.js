@@ -40,9 +40,21 @@
       report("watch target and gap", [action.width, action.height, action.left - preview.right]);
   }
 
-  for (const group of all("[data-show-controls]")) {
-    const fields = all('input[type=search], [role=combobox], [data-sort-direction], [data-list-focus=filters]', group)
-      .filter((el) => !group.contains(el.closest(".glass"))).map(box);
+  // Include unmarked toolbars on the Shows tabs. The old Diary row had
+  // no data-show-controls, so its compact year select went unchecked.
+  const tabs = document.querySelector('nav[aria-label="Shows"]')?.closest("main");
+  const groups = new Map();
+  const controls = [
+    "input[type=search]", "[role=combobox]", "[data-sort-direction]", "[data-list-focus=filters]",
+    '[role=radiogroup][aria-label="Discover shows"]',
+  ].join(", ");
+  for (const field of all(controls)) {
+    const group = field.closest("[data-show-controls]") ?? (tabs?.contains(field) ? tabs : null);
+    if (!group || group.contains(field.closest(".glass, dialog, [role=dialog]"))) continue;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(box(field));
+  }
+  for (const fields of groups.values()) {
     counts.controls += fields.length;
     for (const [i, field] of fields.entries()) {
       if (field.height < (coarse ? 44 : 32) || !near(field.height, fields[0].height))
@@ -52,6 +64,18 @@
         if (!near(field.top, other.top) || Math.max(other.left - field.right, field.left - other.right) < 7.5)
           report("control alignment", [field.top, other.top, field.right, other.left]);
       }
+    }
+  }
+  for (const panel of all("[data-show-controls] [data-filter-panel]")) {
+    const bounds = box(panel);
+    if (bounds.top >= 0 && bounds.height <= innerHeight && bounds.bottom > innerHeight + 0.5)
+      report("filter below viewport", [bounds.bottom, innerHeight]);
+    const headers = all("button[aria-expanded]", panel).map(box);
+    for (const h of headers) {
+      const first = headers[0];
+      if (h.height < (coarse ? 44 : 32) || !near(h.height, first.height) ||
+          !near(h.left, first.left) || !near(h.right, first.right))
+        report("filter group alignment", [h.left, h.right, h.height, first.left, first.right, first.height]);
     }
   }
   for (const shelf of all("main .snap-x")) {

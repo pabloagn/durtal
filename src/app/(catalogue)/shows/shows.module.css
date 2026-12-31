@@ -51,13 +51,29 @@
   min-width: 11rem;
 }
 
+/* The year and show headers share a centre line with their chevrons.
+   Reserve the gutter before expanding a long list so the arrows stay put. */
+.shows [data-show-controls] [data-filter-panel] {
+  scroll-margin-block: 0.75rem;
+}
+
+.shows [data-show-controls] [data-filter-panel] > div:has(button[aria-expanded]) {
+  overflow-y: scroll;
+}
+
+.shows [data-show-controls] [data-filter-panel] button[aria-expanded] {
+  min-height: 2rem;
+  padding-block: 0.375rem;
+}
+
 .shows [data-show-controls] [role="tab"] > span:first-child {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 @media (pointer: coarse) {
-  .shows [data-sort-menu] [role="option"] {
+  .shows [data-sort-menu] [role="option"],
+  .shows [data-show-controls] [data-filter-panel] button[aria-expanded] {
     min-height: 2.75rem;
   }
 }
