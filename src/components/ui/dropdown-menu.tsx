@@ -17,6 +17,7 @@ import {
 } from "react";
 import { isComposing } from "@/lib/shortcuts/shortcuts";
 import { CapAligned } from "@/components/shared/cap-aligned";
+import { menuViewport, observeMenu } from "./floating-panel";
 import { placeMenu } from "@/lib/utils/menu-placement";
 import { acquireSurface, handleSurfaceEscape } from "@/lib/ui/surface-state";
 
@@ -116,15 +117,8 @@ export function DropdownMenu({
     if (!isOpen || !menuRef.current || !triggerRef.current) return;
     const menu = menuRef.current;
     const trigger = triggerRef.current;
-    menu.showPopover?.();
-    function position() {
-      const viewport = window.visualViewport;
-      const bounds = {
-        left: viewport?.offsetLeft ?? 0,
-        top: viewport?.offsetTop ?? 0,
-        width: viewport?.width ?? window.innerWidth,
-        height: viewport?.height ?? window.innerHeight,
-      };
+    return observeMenu(trigger, menu, () => {
+      const bounds = menuViewport();
       menu.style.setProperty(
         "--menu-width",
         `${Math.max(0, bounds.width - 16)}px`,
@@ -143,36 +137,7 @@ export function DropdownMenu({
       menu.style.left = `${placement.left}px`;
       menu.style.top = `${placement.top}px`;
       menu.style.setProperty("--menu-height", `${placement.height}px`);
-    }
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(trigger);
-    observer.observe(menu);
-    // Content can grow while the panel is already constrained, without
-    // changing its border box (for example a timer title or a queued label).
-    const contentObserver = new MutationObserver(position);
-    contentObserver.observe(menu.firstElementChild!, {
-      childList: true,
-      subtree: true,
-      characterData: true,
     });
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && menu.contains(event.target)) return;
-      position();
-    };
-    window.addEventListener("resize", position);
-    document.addEventListener("scroll", onScroll, true);
-    window.visualViewport?.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("scroll", position);
-    return () => {
-      observer.disconnect();
-      contentObserver.disconnect();
-      window.removeEventListener("resize", position);
-      document.removeEventListener("scroll", onScroll, true);
-      window.visualViewport?.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("scroll", position);
-      menu.hidePopover?.();
-    };
   }, [isOpen, align, side]);
 
   // Close on outside click
@@ -280,8 +245,12 @@ export function DropdownMenu({
   return (
     <DropdownMenuContext.Provider value={{ close: closeAfterAction, showIcon }}>
       <div ref={containerRef} className="relative inline-flex" onBlur={() => {
+        // WebKit blurs a previously focused trigger on pointer down. A blur
+        // from the closed state must not dismiss the menu the click opens.
+        const panel = menuRef.current;
+        if (!panel) return;
         requestAnimationFrame(() => {
-          if (!containerRef.current?.contains(document.activeElement)) setOpen(false);
+          if (panel === menuRef.current && !containerRef.current?.contains(document.activeElement)) setOpen(false);
         });
       }}>
         {/* Trigger */}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { cloneElement, createElement, isValidElement, Suspense, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, createElement, isValidElement, Suspense, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // SLN-834 and its follow-up: an index page with nothing is its title and one
@@ -13,8 +13,8 @@ const actions = vi.hoisted(() => {
     recommenders: { hasRecommenders: vi.fn(async () => false), getRecommenderList: list() },
     series: { hasSeries: vi.fn(async () => false), getSeriesList: list(), getSeriesSuggestions: vi.fn(async () => []) },
     publishers: { hasPublishers: vi.fn(async () => false), getPublishers: list(), getPublisherCountries: vi.fn(async () => []) },
-    // People and places ask their own count, with no search or filter, whether any exist
-    people: { getAuthorCount: vi.fn(async () => 0), getAuthors: vi.fn(async () => []) },
+    // With a filter, People checks whether there are any records regardless of the filter.
+    people: { hasPeople: vi.fn(async () => false), getAuthorCount: vi.fn(async () => 0), getAuthors: vi.fn(async () => []) },
     places: { getVenueCount: vi.fn(async () => 0), getVenues: vi.fn(async () => []) },
   };
 });
@@ -74,7 +74,7 @@ const pages: { name: string; page: Page; has: ReturnType<typeof vi.fn>; list: Re
   { name: "publishers", page: PublishersPage as Page, has: actions.publishers.hasPublishers, list: actions.publishers.getPublishers,
     empty: "No publishers yet", says: "A publisher is the house, imprint or group behind an edition" },
   { name: "people", page: PeoplePage as Page, has: actions.people.getAuthorCount, list: actions.people.getAuthors,
-    empty: "No people yet", says: "People are the writers, translators, directors, perfumers and painters" },
+    empty: "No people yet", says: "People are the writers, translators, performers, directors, perfumers and artists" },
   { name: "places", page: PlacesPage as Page, has: actions.places.getVenueCount, list: actions.places.getVenues,
     empty: "No places yet", says: "A place is somewhere your works come from or live" },
 ];
@@ -83,7 +83,7 @@ const adds = (html: string) => html.split("data-add").length - 1;
 const outer = (page: ReactNode) => {
   let streams = false;
   const strip = (node: ReactNode): ReactNode => {
-    if (Array.isArray(node)) return node.map(strip);
+    if (Array.isArray(node)) return Children.map(node, strip);
     if (!isValidElement<{ children?: ReactNode }>(node)) return node;
     if (node.type === Suspense) { streams = true; return null; }
     return node.props.children === undefined ? node : cloneElement(node, undefined, strip(node.props.children));
@@ -138,6 +138,25 @@ describe.each(pages)("/$name", ({ page, has, list, empty, says }) => {
     process.off("unhandledRejection", unhandled);
     expect(unhandled).not.toHaveBeenCalled();
   });
+});
+
+it("reads the People total only once across sorts and uses a cheap existence check under filters", async () => {
+  const { hasPeople, getAuthorCount } = actions.people;
+  getAuthorCount.mockClear();
+  hasPeople.mockClear();
+  getAuthorCount.mockResolvedValueOnce(12);
+  const list = outer(await PeoplePage({ searchParams: Promise.resolve({ page: "2", sort: "works" }) }));
+  expect(list.streams).toBe(true);
+  expect(getAuthorCount).toHaveBeenCalledTimes(1);
+  expect(hasPeople).not.toHaveBeenCalled();
+
+  hasPeople.mockResolvedValueOnce(true);
+  getAuthorCount.mockResolvedValueOnce(0);
+  const filtered = outer(await PeoplePage({ searchParams: Promise.resolve({ alive: "false" }) }));
+  expect(filtered.streams).toBe(true);
+  expect(filtered.html).not.toContain("No people yet");
+  expect(getAuthorCount).toHaveBeenCalledTimes(2);
+  expect(hasPeople).toHaveBeenCalledTimes(1);
 });
 
 it("a taxonomy family with no items has no toolbar or count line, only its empty state's New item", async () => {

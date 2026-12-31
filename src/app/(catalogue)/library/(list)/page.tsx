@@ -56,13 +56,15 @@ function libraryQuery(searchParams: LibraryParams) {
 
   // Reader availability and target selection: one query for this page's
   // works, run with their details when the sort knows the page's ids first
+  const total = getWorkCount(search, filters);
+  const any = search || hasReadingFilters(reading) || hasBookFilters(book) ? getWorkCount() : total;
   const first = Promise.all([
     getWorksWith({ search, sort, order, limit, offset, filters }, catalogueAvailability),
-    getWorkCount(search, filters),
+    total,
   ]);
   // With no books the list is never awaited: its failure must not go unhandled
   first.catch(() => {});
-  return { search, reading, book, filters, page, limit, first };
+  return { search, reading, book, filters, page, limit, first, any };
 }
 
 async function LibraryContent({
@@ -94,13 +96,11 @@ async function LibraryContent({
     );
   }
 
+  const readerReturnTo = pageHref("/library", searchParams, page);
   const books = works.map((work) => {
     const firstEdition = work.editions[0];
     const primaryAuthor = work.workAuthors[0]?.author;
-    const instanceCount = work.editions.reduce(
-      (acc, e) => acc + (e.instances?.length ?? 0),
-      0,
-    );
+    const instanceCount = work.copyCount;
 
     // Prefer active poster from media table, fall back to edition cover
     const activePoster = work.media?.find(
@@ -117,13 +117,15 @@ async function LibraryContent({
       : firstEdition?.updatedAt;
     // The default crop draws as no crop: it is not sent
     const coverCrop = activePoster ? mediaCrop(activePoster) : null;
+    const ebook = digital.get(work.id)?.read ?? null;
 
     return withoutEmpty({
       workId: work.id,
       slug: work.slug ?? "",
       title: work.title,
       authorName: primaryAuthor?.name ?? "Unknown",
-      authorNames: work.workAuthors.map((wa) => wa.author.name),
+      // Copy uses authorName for a single author. Preserve [] for anonymous works.
+      authorNames: work.workAuthors.length === 1 ? undefined : work.workAuthors.map((wa) => wa.author.name),
       coverUrl: coverS3Key
         ? mediaUrl(coverS3Key, { version: coverVersion })
         : null,
@@ -140,8 +142,8 @@ async function LibraryContent({
       isPoison: work.isPoison,
       isFavourite: work.isFavourite,
       primaryEditionId: firstEdition?.id ?? null,
-      ebook: digital.get(work.id)?.read ?? null,
-      readerReturnTo: pageHref("/library", searchParams, page),
+      ebook,
+      readerReturnTo: ebook ? readerReturnTo : undefined,
       reading: cardReadingOf(work),
     });
   });
@@ -159,12 +161,10 @@ async function LibraryContent({
 }
 
 export default async function LibraryPage({ searchParams }: PageProps) {
-  // Whether any book exists and the list itself, read side by side
-  const any = getWorkCount();
   const params = await searchParams;
   const query = libraryQuery(params);
   // With none, no toolbar over nothing: one empty state with one Add (SLN-842)
-  if (!(await any)) {
+  if (!(await query.any)) {
     return (
       <EmptyIndex
         title="Books"

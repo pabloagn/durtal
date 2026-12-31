@@ -6,7 +6,7 @@ import { readFileSync } from "fs";
 import path from "path";
 
 // SLN-1184 (empty-library survey, items 4 and 9): an empty catalogue's
-// dashboard is one state with a purpose sentence, one Add book and quiet links
+// dashboard is one state with a purpose sentence, equal add links
 // to the other collections, not ten zeros; Statistics says what it counts.
 
 import { EmptyCatalogue } from "@/components/domains/empty-catalogue";
@@ -17,29 +17,35 @@ const render = (node: ReactElement) => new DOMParser().parseFromString(renderToS
 const source = (file: string) => readFileSync(path.resolve(__dirname, "../..", file), "utf8");
 
 describe("the empty dashboard", () => {
-  it("says what the library is for, with one Add book and a link to add each other collection", () => {
+  it("offers one equal action per medium", () => {
     const page = render(createElement(EmptyCatalogue));
     expect(page.querySelector("h2")?.textContent).toBe("Nothing catalogued yet");
-    expect(page.body.textContent).toContain("Durtal keeps one record of every book you own, read or want");
+    expect(page.body.textContent).toContain("Your latest additions, ratings and favourites");
     const links = [...page.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
     expect(links).toEqual([
       ["Add book", "/library/new"],
-      ["perfume", "/perfumes/new"],
-      ["film", "/films/new"],
-      ["show", "/shows/new"],
-      ["painting", "/paintings/new"],
+      ["Add perfume", "/perfumes/new"],
+      ["Add film", "/films/new"],
+      ["Add show", "/shows/new"],
+      ["Add painting", "/paintings/new"],
     ]);
-    expect(page.querySelector("p:last-child")?.textContent).toBe("Or add a perfume, a film, a show or a painting.");
+    expect(new Set([...page.querySelectorAll("a")].map((a) => a.className)).size).toBe(1);
   });
 
-  it("replaces the index and the sections, and the header's Add gives way to its own", () => {
+  it("offers a scoped start without redirecting an empty module to Books", () => {
+    const page = render(createElement(EmptyCatalogue, { scope: "show" }));
+    expect(page.querySelector("h2")?.textContent).toBe("No shows yet");
+    expect([...page.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/shows/new"]);
+  });
+
+  it("replaces the global index and header actions only for a fully empty catalogue", () => {
     const page = source("app/(catalogue)/page.tsx");
     const content = page.slice(page.indexOf("async function DashboardContent"));
-    // Read beside the other reads, not before them
     expect(content).toMatch(/await Promise\.all\(\[\s*catalogueIsEmpty\(\),/);
-    expect(content.indexOf("if (empty) return <EmptyCatalogue />;")).toBeLessThan(content.indexOf("<LibraryIndex"));
-    expect(page).toContain("(await catalogueIsEmpty()) ? null : <DomainAddLink kind=\"book\" size=\"md\" />");
-    expect(page).toMatch(/<Suspense fallback=\{<DomainAddLink kind="book" size="md" \/>\}>\s*<HeaderAdd \/>/);
+    expect(content).toMatch(/if \(empty\) \{\s*await shelves;\s*return <EmptyCatalogue \/>;/);
+    expect(content.indexOf("<LibraryIndex")).toBeLessThan(content.indexOf("<DashboardShelves"));
+    expect(page).toContain("(await catalogueIsEmpty()) ? null : <DashboardActions scope={scope} />");
+    expect(page).not.toContain("DomainAddLink");
   });
 });
 
@@ -48,7 +54,7 @@ describe("Statistics before a book is owned", () => {
     const block = render(createElement(NoOwnedBooks, { heading: "h3" }));
     expect(block.querySelector("h3")?.textContent).toBe(NO_OWNED_BOOKS.title);
     expect(block.body.textContent).toContain("These numbers count the books you own: those with a copy in one of your locations.");
-    // The dashboard's header has Add book already: one Add a page
+    // The Books dashboard already has Add in its header
     expect(block.querySelector("a")).toBeNull();
     const page = render(createElement(NoOwnedBooks, { heading: "h2" }));
     expect(page.querySelector("h2")?.textContent).toBe(NO_OWNED_BOOKS.title);

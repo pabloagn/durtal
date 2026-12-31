@@ -3,6 +3,12 @@
   display: contents;
 }
 
+/* The fixed phone bar and the pinned Shows navigation sit above the same
+   moving artwork. Keep the controls legible when WebKit drops the blur. */
+body:has(.shows) :global(header.glass-bar.fixed) {
+  --color-glass-tint: var(--color-bg-secondary);
+}
+
 /* The surface that paints the highlight owns the inset. Keep the thumbnail
    and the entire hit area of the trailing action inside it, even on focus. */
 @layer components {
@@ -47,16 +53,84 @@
   flex-shrink: 0;
 }
 
-/* Give episode ranges and region choices their own space in the dialog's
-   scroll area. An absolutely positioned menu can land behind its footer. */
-.shows dialog :global(.glass):has(> [role="listbox"]) {
-  position: relative;
+.shows [data-sort-menu] :global(.glass) {
+  width: max(11rem, var(--field-width));
 }
 
-.shows dialog [role="listbox"] {
-  /* Reserve the dialog header, footer and field on short screens. */
-  max-height: clamp(5.5rem, 90dvh - 16.5rem, 13.75rem);
-  overscroll-behavior: contain;
+.shows [data-list-focus="filters"] {
+  width: 100%;
+  justify-content: center;
+}
+
+.shows [data-filter-panel] {
+  width: 26rem;
+}
+
+.shows [data-filter-panel] label {
+  /* Anchor each visually hidden checkbox to its visible row. */
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the search bar and its anchor stationary as results change, even
+   in the expanded dialog and when there are no matching people. */
+.shows dialog:has([data-show-controls="credits"]) {
+  height: min(44rem, 90dvh);
+}
+
+.shows dialog > div:has(> div > [data-show-controls="credits"]) {
+  overflow-y: scroll;
+}
+
+.shows [data-show-controls="credits"] [data-filter-panel] {
+  width: 17rem;
+}
+
+.shows [data-show-controls="credits"] [data-filter-panel] > :first-child {
+  max-height: 18rem;
+}
+
+.shows [data-show-controls="credits"] [role="group"]:has(input[type="search"]) {
+  height: 18rem;
+  overflow-y: scroll;
+}
+
+/* Reserve the gutter before expanding a long list so the arrows stay put. */
+.shows [data-show-controls] [data-filter-panel] > div:has(button[aria-expanded]) {
+  overflow-y: scroll;
+}
+
+.shows [data-show-controls] [data-filter-panel] button[aria-expanded] {
+  min-height: 2rem;
+  padding-block: 0.375rem;
+}
+
+.shows [data-show-controls] [role="tab"] > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .shows [data-list-focus="filters"] {
+    font-size: var(--text-sm);
+  }
+
+  .shows [data-sort-menu] [role="option"],
+  .shows [data-show-controls] [data-filter-panel] button[aria-expanded] {
+    min-height: 2.75rem;
+  }
+}
+
+@container (max-width: 20rem) {
+  .shows [data-show-controls]:has([data-sort-menu]) {
+    grid-template-columns: minmax(0, 1fr) auto 5.5rem;
+  }
+
+  .shows [data-sort-menu] [role="combobox"],
+  .shows [data-list-focus="filters"] {
+    padding-inline: 0.375rem;
+    font-size: var(--text-xs);
+  }
 }
 
 .shows :global(.show-chip) {

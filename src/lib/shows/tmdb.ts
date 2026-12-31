@@ -21,6 +21,9 @@ const series = z.looseObject({
   backdrop_path: text,
   overview: text,
   vote_average: rating,
+  vote_count: ordinal.nullish(),
+  popularity: z.number().nonnegative().nullish(),
+  original_language: text,
 });
 const season = z.looseObject({
   id,
@@ -79,6 +82,7 @@ const pagination = { total_pages: ordinal.optional() };
 const tvResults = z.looseObject({ results: z.array(series), ...pagination });
 const details = series.extend({
   status: z.string(),
+  type: text,
   seasons: z.array(season),
   aggregate_credits: aggregate,
   created_by: z.array(person).default([]),
@@ -88,6 +92,8 @@ const details = series.extend({
     .array(z.looseObject({ english_name: z.string() }))
     .default([]),
   production_countries: z.array(company).default([]),
+  production_companies: z.array(company).default([]),
+  tagline: text,
   genres: z.array(company).default([]),
   networks: z.array(company).default([]),
   homepage: text,
@@ -178,10 +184,25 @@ const credits = z.looseObject({
 });
 const biography = person.extend({
   birthday: date.nullish(),
+  also_known_as: z.array(z.string()).nullish(),
+  deathday: date.nullish(),
+  place_of_birth: text,
   biography: text,
+  external_ids: z.object({ imdb_id: text }).nullish(),
+  images: z.object({
+    profiles: z.array(artwork.extend({
+      width: ordinal.nullish(),
+      height: ordinal.nullish(),
+    })).default([]),
+  }).nullish(),
   combined_credits: credits.omit({ id: true }),
 });
-const matches = z.looseObject({ results: z.array(person), ...pagination });
+const matches = z.looseObject({
+  results: z.array(person.extend({
+    known_for: z.array(z.object({ name: text, title: text })).nullish(),
+  })),
+  ...pagination,
+});
 
 const concurrent = new LookupSemaphore(6);
 const fullShow = [
@@ -260,6 +281,11 @@ export function tvMetadata(token: string, language = "en-US") {
     },
     trending(page = 1, signal?: AbortSignal) {
       return read("trending/tv/week", tvResults, signal, paged(page));
+    },
+    ranked(list: "top_rated" | "popular", page = 1, signal?: AbortSignal) {
+      return read("tv/" + list, tvResults, signal, {
+        page: String(id.max(500).parse(page)),
+      });
     },
     show(showId: number, signal?: AbortSignal, full = false) {
       // TMDB filters artwork by language if language is specified. An
@@ -346,6 +372,7 @@ export function tvMetadata(token: string, language = "en-US") {
           append_to_response:
             "combined_credits,external_ids,images,translations",
         },
+        false,
       );
     },
   };

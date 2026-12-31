@@ -4,7 +4,8 @@ import { catalogueAvailability } from "@/lib/ebooks/catalogue-availability";
 import { getAuthorEbookSuggestionCount } from "@/lib/ebooks/review-queue/suggestions";
 import { EbookSuggestionLine } from "@/components/ebooks/ebook-suggestion-line";
 import { pageHref } from "@/lib/utils/pagination";
-import { cache, type ReactNode } from "react";
+import { cache, Suspense, type ReactNode } from "react";
+import { SkeletonBlock, SkeletonLine } from "@/components/shared/skeleton";
 import { paginateItems, type ListSearchParams } from "@/lib/utils/pagination";
 import { PaginatedSection } from "@/components/shared/pagination";
 import { notFound } from "next/navigation";
@@ -59,6 +60,7 @@ import {
 } from "@/lib/utils/labels";
 import { PhonePairGrid } from "@/components/shared/phone-pair-grid";
 import { mediaUrl } from "@/lib/s3/media-url";
+import { showFilterHref } from "@/lib/shows/library-filters";
 import { CoverThumb } from "@/components/books/cover-thumb";
 
 interface PageProps {
@@ -76,12 +78,28 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function AuthorDetailPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
-  // The person and their books at once (SLN-1078)
-  const [author, works, query] = await Promise.all([loadAuthor(slug), getPersonBooks(slug), searchParams]);
+  // The person, their books and the URL can load in parallel (SLN-1078).
+  // Start the identity-dependent reads as soon as the person is known.
+  const authorRead = loadAuthor(slug).then((author) => {
+    if (!author) notFound();
+    preloadGallery("author", author.id);
+    return author;
+  });
+  const worksRead = getPersonBooks(slug);
+  const [author, works, query, credits, television, noteCounts] = await Promise.all([
+    authorRead,
+    worksRead,
+    searchParams,
+    authorRead.then((person) => getPersonWorkCredits(person.id)),
+    authorRead.then((person) => personTelevision(person.id)),
+    Promise.all([authorRead, worksRead]).then(([person, books]) => {
+      // Only works written or editions translated can have reading notes.
+      if (books.length || person.editionContributors.some((c) => c.role === "translator"))
+        return getPersonNoteCounts(person.id);
+      return { quotes: 0, notes: 0, translatedQuotes: 0, translatedNotes: 0 };
+    }),
+  ]);
 
-  if (!author) notFound();
-
-  // Reading (SLN-449): "Read 7 of 12", the Reading record, and All / Unread / Reading / Read
   const record = readingRecordOf(works);
   const readingTab = authorReadingTabOf(query.reading);
   const paging = paginateItems(
@@ -89,21 +107,12 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
     query,
   );
 
-  // Everything that needs only the person, at once: the gallery (rendered at
-  // the foot), and this page's book cards with which books have an e-book
-  preloadGallery("author", author.id);
-  // Every collection's credits: the summary in the record, and a section for
-  // each collection other than books (books keep their cards below)
-  const [credits, noteCounts, ebookSuggestions, bookCards, digital, television] = await Promise.all([
-    getPersonWorkCredits(author.id),
-    getPersonNoteCounts(author.id),
-    getAuthorEbookSuggestionCount(author.id),
-    getPersonBookCards(paging.items.map((work) => work.id)),
-    catalogueAvailability(works.map((work) => work.id)),
-    personTelevision(author.id),
-  ]);
   const byKind = new Map<WorkKind, typeof credits>();
-  for (const c of credits) byKind.set(c.kind, [...(byKind.get(c.kind) ?? []), c]);
+  for (const c of credits) {
+    const group = byKind.get(c.kind);
+    if (group) group.push(c);
+    else byKind.set(c.kind, [c]);
+  }
   // Roles in one fixed order, Author first, not in the order of the titles
   const byRole = [...credits].sort(compareCreditRoles);
   const creditSummary = DOMAIN_ORDER.filter((kind) => byKind.has(kind)).map((kind) => {
@@ -122,29 +131,12 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   const creditRoles = new Map<string, string[]>();
   for (const c of byRole)
     if (c.kind !== "book") creditRoles.set(c.workId, [...(creditRoles.get(c.workId) ?? []), c.role]);
-  const idsOf = (kind: WorkKind) => [...new Set((byKind.get(kind) ?? []).map((c) => c.workId))];
-  const [films, perfumes, paintings, shows] = await Promise.all([
-    loadFilmCards(idsOf("film")),
-    loadPerfumeCards(idsOf("perfume")),
-    loadPaintingCards(idsOf("painting")),
-    loadRelatedTiles(idsOf("show")),
-  ]);
-  const otherCards: Partial<Record<WorkKind, { id: string; card: ReactNode }[]>> = {
-    show: idsOf("show").flatMap((id) => {
-      const tile = shows.get(id);
-      return tile ? [{ id, card: <DomainTileCard tile={tile} kind="show" /> }] : [];
-    }),
-    film: films.map((film) => ({ id: film.id, card: <FilmCard film={film} /> })),
-    perfume: perfumes.map((perfume) => ({ id: perfume.id, card: <PerfumeCard perfume={perfume} /> })),
-    painting: paintings.map((painting) => ({ id: painting.id, card: <PaintingCard painting={painting} /> })),
-  };
-  const otherCollections = DOMAIN_ORDER.filter((kind) => otherCards[kind]?.length).map((kind) => ({
-    kind,
-    label: WORK_DOMAINS[kind].pluralLabel,
-    cards: otherCards[kind]!,
-  }));
+  const otherCollections = DOMAIN_ORDER.flatMap((kind) => {
+    const group = byKind.get(kind);
+    if (kind === "book" || !group?.length) return [];
+    return [{ kind, ids: [...new Set(group.map((c) => c.workId))] }];
+  });
 
-  const digitalCount = [...digital.values()].filter((value) => value.read).length;
   const readerReturnTo = pageHref(`/people/${slug}`, query, paging.page);
 
   const contributions = author.editionContributors.map((ec) => ({
@@ -158,7 +150,7 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
   const poster = activePoster ?? author.media?.find((m) => m.type === "poster");
   const background = author.media?.find((m) => m.type === "background");
   const posterUrl = poster
-    ? mediaUrl(poster.thumbnailS3Key ?? poster.s3Key)
+    ? mediaUrl(poster.s3Key, { width: 800 })
     : author.photoS3Key ? mediaUrl(author.photoS3Key) : television?.photo ?? null;
   const posterCrop = poster
     ? mediaCrop(poster)
@@ -281,6 +273,8 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
             countryCode={author.country?.alpha2}
             lifeDates={lifeDates(author)}
             posterUrl={posterUrl}
+            posterFullUrl={poster ? mediaUrl(poster.s3Key) : author.photoS3Key ? posterUrl : television?.originalPhoto}
+            tmdbPersonId={television?.tmdbId}
             posterCrop={posterCrop}
             workCount={works.length}
             isFavourite={author.isFavourite}
@@ -316,7 +310,14 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
                           .filter(Boolean).join(" · ")}
                       </RecordField>
                     )}
-                    <RecordField label="TMDB">
+                    {television.byShow.size > 0 && (
+                      <RecordField label="In your library">
+                        <Link href={showFilterHref("credit", String(television.tmdbId))} className="text-command">
+                          {countLabel(television.byShow.size, "show")}
+                        </Link>
+                      </RecordField>
+                    )}
+                    <RecordField label="Television credits">
                       <Link href={television.href} className="text-command">Explore filmography</Link>
                     </RecordField>
                   </RecordFields>
@@ -390,7 +391,11 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
         )}
         {hasReading ? (
           <>
-            <EbookSuggestionLine authorId={author.id} count={ebookSuggestions} className="mb-8" />
+            {works.length > 0 && (
+              <Suspense fallback={null}>
+                <AuthorSuggestions authorId={author.id} />
+              </Suspense>
+            )}
             {/* Bio */}
             {author.bio && (
               <section className="mb-8">
@@ -402,92 +407,22 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
 
             {/* Works as author */}
             {works.length > 0 && (
-              <section className="mb-8">
-                <SectionHeading title="Books" count={works.length} description={[readOfText(record), digitalCount ? ebooksAvailableText(digitalCount) : null].filter(Boolean).join(" · ")} />
-                {record.read > 0 && (
-                  <div className="mb-4">
-                    <ReadingTabSwitch value={readingTab} />
-                  </div>
-                )}
-                <PaginatedSection {...paging} noun="books">
-                {/* Two cards a row on a phone, as every other cover grid;
-                    every book shows, as the pager counts them (SLN-1019) */}
-                <PhonePairGrid endOnFullRow={false}>
-                  {bookCards.map((work) => {
-                    // The active poster, else the cover edition's cover, as in the library
-                    const workActivePoster = work.media[0];
-                    const coverKey =
-                      workActivePoster?.thumbnailS3Key ??
-                      workActivePoster?.s3Key ??
-                      work.editions[0]?.thumbnailS3Key ??
-                      work.editions[0]?.coverS3Key;
-                    const coverUrl = coverKey
-                      ? mediaUrl(coverKey)
-                      : null;
-
-                    const instanceCount = work.copyCount;
-
-                    const authorName =
-                      work.workAuthors[0]?.author?.name ?? author.name;
-
-                    return (
-                      <BookCard
-                        key={work.id}
-                        workId={work.id}
-                        slug={work.slug ?? ""}
-                        title={work.title}
-                        authorName={authorName}
-                        authorNames={work.workAuthors.map((wa) => wa.author.name)}
-                        coverUrl={coverUrl}
-                        coverCrop={
-                          workActivePoster
-                            ? mediaCrop(workActivePoster)
-                            : null
-                        }
-                        coverTone={workActivePoster?.tone ?? null}
-                        publicationYear={work.editions[0]?.publicationYear}
-                        language={work.editions[0]?.language}
-                        instanceCount={instanceCount}
-                        rating={work.rating}
-                        catalogueStatus={work.catalogueStatus}
-                        acquisitionPriority={work.acquisitionPriority}
-                        isRare={work.isRare}
-                        huntAssessedOn={work.huntAssessedOn}
-                        isPoison={work.isPoison}
-                        isFavourite={work.isFavourite}
-                        primaryEditionId={work.editions[0]?.id}
-                        reading={cardReadingOf(work)}
-                        ebook={digital.get(work.id)?.read ?? null}
-                        readerReturnTo={readerReturnTo}
-                      />
-                    );
-                  })}
-                </PhonePairGrid>
-                </PaginatedSection>
-              </section>
+              <Suspense fallback={<CollectionLoading count={paging.items.length} />}>
+                <AuthorBooks
+                  works={works}
+                  paging={paging}
+                  record={record}
+                  authorName={author.name}
+                  readingTab={readingTab}
+                  readerReturnTo={readerReturnTo}
+                />
+              </Suspense>
             )}
 
-            {/* Films, perfumes and paintings */}
-            {otherCollections.map((group) => (
-              <section key={group.kind} className="mb-8">
-                <SectionHeading title={group.label} count={group.cards.length} />
-                <PhonePairGrid endOnFullRow={false}>
-                  {group.cards.map(({ id, card }) => (
-                    // The card fills the cell above its caption, so the
-                    // caption stays in the cell, not over the next row (SLN-1019)
-                    <div key={id} className="grid h-full grid-rows-[1fr_auto]">
-                      <div className="min-h-0">{card}</div>
-                      {/* The person's roles on it, as a related row's caption */}
-                      <p className="mt-1.5 lines-2 text-micro text-fg-secondary">
-                        {creditRoles.get(id)?.join(", ")}
-                        {television?.byShow.get(id)?.characters.map((character) => (
-                          <span key={character}> · {character}</span>
-                        ))}
-                      </p>
-                    </div>
-                  ))}
-                </PhonePairGrid>
-              </section>
+            {otherCollections.map(({ kind, ids }) => (
+              <Suspense key={kind} fallback={<CollectionLoading count={ids.length} />}>
+                <OtherCollection kind={kind} ids={ids} creditRoles={creditRoles} television={television} />
+              </Suspense>
             ))}
 
             {/* Edition contributions */}
@@ -527,10 +462,163 @@ export default async function AuthorDetailPage({ params, searchParams }: PagePro
       </DetailColumns>
 
       {/* Gallery collage */}
-      <GallerySection entityType="author" entityId={author.id} />
+      <Suspense fallback={null}>
+        <GallerySection entityType="author" entityId={author.id} />
+      </Suspense>
 
       {/* Activity timeline */}
       <ActivityTimeline entityType="author" entityId={author.id} />
     </>
+  );
+}
+
+/** Each collection streams without holding up the portrait or the other shelves. */
+function CollectionLoading({ count }: { count: number }) {
+  return (
+    <section className="mb-8" aria-hidden="true">
+      <SkeletonLine className="type-section-title mb-4 w-32" />
+      <PhonePairGrid endOnFullRow={false}>
+        {Array.from({ length: Math.min(count, 6) }, (_, i) => (
+          <SkeletonBlock key={i} className="aspect-[2/3]" />
+        ))}
+      </PhonePairGrid>
+    </section>
+  );
+}
+
+async function AuthorSuggestions({ authorId }: { authorId: string }) {
+  const count = await getAuthorEbookSuggestionCount(authorId);
+  return <EbookSuggestionLine authorId={authorId} count={count} className="mb-8" />;
+}
+
+type PersonBooks = Awaited<ReturnType<typeof getPersonBooks>>;
+
+async function AuthorBooks({ works, paging, record, authorName, readingTab, readerReturnTo }: {
+  works: PersonBooks;
+  paging: ReturnType<typeof paginateItems<PersonBooks[number]>>;
+  record: ReturnType<typeof readingRecordOf>;
+  authorName: string;
+  readingTab: ReturnType<typeof authorReadingTabOf>;
+  readerReturnTo: string;
+}) {
+  const [bookCards, digital] = await Promise.all([
+    getPersonBookCards(paging.items.map((work) => work.id)),
+    catalogueAvailability(works.map((work) => work.id)),
+  ]);
+  const digitalCount = [...digital.values()].filter((value) => value.read).length;
+  return (
+    <section className="mb-8">
+      <SectionHeading title="Books" count={works.length} description={[readOfText(record), digitalCount ? ebooksAvailableText(digitalCount) : null].filter(Boolean).join(" · ")} />
+      {record.read > 0 && (
+        <div className="mb-4">
+          <ReadingTabSwitch value={readingTab} />
+        </div>
+      )}
+      <PaginatedSection {...paging} noun="books">
+        {/* Two cards a row on a phone, as every other cover grid;
+            every book shows, as the pager counts them (SLN-1019) */}
+        <PhonePairGrid endOnFullRow={false}>
+          {bookCards.map((work) => {
+            // The active poster, else the cover edition's cover, as in the library
+            const workActivePoster = work.media[0];
+            const coverKey =
+              workActivePoster?.thumbnailS3Key ??
+              workActivePoster?.s3Key ??
+              work.editions[0]?.thumbnailS3Key ??
+              work.editions[0]?.coverS3Key;
+            const coverUrl = coverKey
+              ? mediaUrl(coverKey)
+              : null;
+
+            const instanceCount = work.copyCount;
+
+            const primaryName = work.workAuthors[0]?.author?.name ?? authorName;
+
+            return (
+              <BookCard
+                key={work.id}
+                workId={work.id}
+                slug={work.slug ?? ""}
+                title={work.title}
+                authorName={primaryName}
+                authorNames={work.workAuthors.map((wa) => wa.author.name)}
+                coverUrl={coverUrl}
+                coverCrop={
+                  workActivePoster
+                    ? mediaCrop(workActivePoster)
+                    : null
+                }
+                coverTone={workActivePoster?.tone ?? null}
+                publicationYear={work.editions[0]?.publicationYear}
+                language={work.editions[0]?.language}
+                instanceCount={instanceCount}
+                rating={work.rating}
+                catalogueStatus={work.catalogueStatus}
+                acquisitionPriority={work.acquisitionPriority}
+                isRare={work.isRare}
+                huntAssessedOn={work.huntAssessedOn}
+                isPoison={work.isPoison}
+                isFavourite={work.isFavourite}
+                primaryEditionId={work.editions[0]?.id}
+                reading={cardReadingOf(work)}
+                ebook={digital.get(work.id)?.read ?? null}
+                readerReturnTo={readerReturnTo}
+              />
+            );
+          })}
+        </PhonePairGrid>
+      </PaginatedSection>
+    </section>
+  );
+}
+
+type OtherKind = Exclude<WorkKind, "book">;
+
+async function collectionCards(kind: OtherKind, ids: string[]): Promise<{ id: string; card: ReactNode }[]> {
+  switch (kind) {
+    case "show": {
+      const shows = await loadRelatedTiles(ids);
+      return ids.flatMap((id) => {
+        const tile = shows.get(id);
+        return tile ? [{ id, card: <DomainTileCard tile={tile} kind="show" /> }] : [];
+      });
+    }
+    case "film":
+      return (await loadFilmCards(ids)).map((film) => ({ id: film.id, card: <FilmCard film={film} /> }));
+    case "perfume":
+      return (await loadPerfumeCards(ids)).map((perfume) => ({ id: perfume.id, card: <PerfumeCard perfume={perfume} /> }));
+    case "painting":
+      return (await loadPaintingCards(ids)).map((painting) => ({ id: painting.id, card: <PaintingCard painting={painting} /> }));
+  }
+}
+
+async function OtherCollection({ kind, ids, creditRoles, television }: {
+  kind: OtherKind;
+  ids: string[];
+  creditRoles: Map<string, string[]>;
+  television: Awaited<ReturnType<typeof personTelevision>>;
+}) {
+  const cards = await collectionCards(kind, ids);
+  if (!cards.length) return null;
+  return (
+    <section className="mb-8">
+      <SectionHeading title={WORK_DOMAINS[kind].pluralLabel} count={cards.length} />
+      <PhonePairGrid endOnFullRow={false}>
+        {cards.map(({ id, card }) => (
+          // The card fills the cell above its caption, so the
+          // caption stays in the cell, not over the next row (SLN-1019)
+          <div key={id} className="grid h-full grid-rows-[1fr_auto]">
+            <div className="min-h-0">{card}</div>
+            {/* The person's roles on it, as a related row's caption */}
+            <p className="mt-1.5 lines-2 text-micro text-fg-secondary">
+              {creditRoles.get(id)?.join(", ")}
+              {television?.byShow.get(id)?.characters.map((character) => (
+                <span key={character}> · {character}</span>
+              ))}
+            </p>
+          </div>
+        ))}
+      </PhonePairGrid>
+    </section>
   );
 }

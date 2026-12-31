@@ -52,6 +52,28 @@ async function visit() {
   });
 }
 
+it("checks on return from a hidden first visit even when the library was unchanged", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ series: [], people: [] }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await visit();
+    expect(fetch).not.toHaveBeenCalled();
+    hidden.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(550);
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
 it("coalesces strict-mode visits, links to the show, patches one change and never resurrects a dismissed alert on reload", async () => {
   const newEpisode = { id: "3", season: 1, number: 3, airDate: today };
   const fetch = vi.fn(async () =>

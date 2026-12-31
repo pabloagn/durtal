@@ -94,6 +94,7 @@ export function AuthorCard({
       <div className="relative">
         {/* Named here: without a photo, the covers and the monogram are decoration (SLN-536) */}
         <Link
+          prefetch={false}
           href={href}
           aria-label={name}
           className={`block ${isSelecting ? "pointer-events-none" : ""}`}
@@ -167,6 +168,7 @@ export function AuthorCard({
           favourite star can sit above it */}
       <div className="card-details">
         <Link
+          prefetch={false}
           href={href}
           aria-label={name}
           className={`absolute inset-0 z-10 ${isSelecting ? "pointer-events-none" : ""}`}

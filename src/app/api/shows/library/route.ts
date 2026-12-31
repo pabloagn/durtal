@@ -1,5 +1,6 @@
 import { crossOriginRefusal } from "@/lib/api/same-origin";
-import { library, saveShow } from "@/lib/shows/store";
+import { library, librarySummary, saveShow } from "@/lib/shows/store";
+import { libraryResponse } from "@/lib/shows/library-response";
 import { requestSchema, ShowError } from "@/lib/shows/tracking";
 import { ExternalFetchError } from "@/lib/api/external-fetch";
 import { CACHE_TAGS, invalidate } from "@/lib/cache";
@@ -11,8 +12,17 @@ const json = (body: unknown, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 export async function GET(request: Request) {
-  const detail = Number(new URL(request.url).searchParams.get("detail"));
-  return json(await library(detail));
+  const params = new URL(request.url).searchParams;
+  const detail = Number(params.get("detail"));
+  if (!Number.isSafeInteger(detail) || detail < 0 || detail > 2147483647)
+    return json({ error: "Invalid show." }, 400);
+  if (params.get("only") === "1")
+    return detail
+      ? libraryResponse(request, await library(detail, detail))
+      : json({ error: "Choose a show." }, 400);
+  if (detail) return libraryResponse(request, await library(detail));
+  const snapshot = await librarySummary();
+  return libraryResponse(request, snapshot.library, snapshot.etag);
 }
 export async function POST(request: Request) {
   const refused = crossOriginRefusal(request);

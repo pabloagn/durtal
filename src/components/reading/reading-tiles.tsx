@@ -134,57 +134,73 @@ function SectionLink({ href, children }: { href: string; children: ReactNode }) 
 export function DashboardReading({
   tiles,
   finished,
+  watching = [],
+  returnTo = "/",
   goal,
 }: {
   tiles: TileItem[];
+  watching?: ReactNode[];
+  returnTo?: string;
   finished: FinishedItem[];
   /** This year's first goal, for one line under the tiles (SLN-455) */
   goal?: { progress: GoalProgress; serverToday: string; dayStartHour: number } | null;
 }) {
+  const mixed = watching.length > 0 && (tiles.length > 0 || !!goal);
+  // Keep one row on desktop. When both kinds are active, reserve space for each.
+  const books = tiles.slice(0, mixed ? (watching.length > 1 ? 1 : 2) : 3);
+  const episodes = watching.slice(0, 3 - books.length);
+  const count = books.length + episodes.length;
+  const columns = count === 3 ? "md:grid-cols-2 xl:grid-cols-3" : count === 2 ? "md:grid-cols-2" : "";
+  const read = (tile: TileItem) => (
+    <article
+      key={tile.reading.readingId}
+      className="@container flex min-w-0 gap-4 rounded-sm border border-glass-border bg-bg-secondary p-4"
+      data-dashboard-reading={tile.reading.readingId}
+    >
+      {/* A narrow card (a 320px phone) keeps its text column for the estimate */}
+      <Cover s3Key={tile.cover} title={tile.title} className="aspect-[2/3] w-12 self-start @xs:w-16" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* The full title wraps; the heading names the card */}
+        <CardHeading
+          title={
+            <Link href={tile.href} className="transition-colors hover:text-accent-primary">
+              {tile.title}
+            </Link>
+          }
+          subtitle={tile.author ?? ""}
+        />
+        <ProgressBar value={tile.percent} label={tile.progressLabel} className="mt-3" />
+        <p className="mt-2 min-h-[1lh] [overflow-wrap:anywhere] text-xs text-fg-secondary">
+          {tile.paused ? `Paused · ${tile.position}` : tile.position}
+        </p>
+        {!mixed && tile.estimate && <EstimateLine estimate={tile.estimate} lines="min-h-[2lh] [overflow-wrap:anywhere]" className="mt-1" />}
+        {/* The actions at the foot of the card, starting on the text edge */}
+        <div className="mt-auto flex flex-wrap items-center gap-x-4 pt-2 text-xs">
+          <span className="-ml-2.5">
+            <LogButton reading={tile.reading} title={tile.title} />
+          </span>
+          {tile.ebookId && (
+            <ReaderEntryLink readerPath={`/reader/${tile.ebookId}`} returnTo={returnTo} className="text-command">
+              Open eBook
+            </ReaderEntryLink>
+          )}
+        </div>
+      </div>
+    </article>
+  );
   return (
     <>
-      {tiles.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {tiles.map((tile, i) => (
-            <article
-              key={tile.reading.readingId}
-              // Two a row below 1280 leave a third card alone under the first:
-              // the row ends full, and the section's own link leads to the rest
-              // (SLN-891). One a row on a phone shows all three.
-              className={`@container flex gap-3 rounded-sm border border-glass-border bg-bg-secondary p-3 @xs:gap-4 @xs:p-4${i === 2 ? " md:max-xl:hidden" : ""}`}
-              data-dashboard-reading={tile.reading.readingId}
-            >
-              {/* A narrow card (a 320px phone) keeps its text column for the estimate */}
-              <Cover s3Key={tile.cover} title={tile.title} className="aspect-[2/3] w-12 self-start @xs:w-20" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                {/* The full title wraps; the heading names the card */}
-                <CardHeading
-                  title={
-                    <Link href={tile.href} className="transition-colors hover:text-accent-primary">
-                      {tile.title}
-                    </Link>
-                  }
-                  subtitle={tile.author ?? ""}
-                />
-                <ProgressBar value={tile.percent} label={tile.progressLabel} className="mt-3" />
-                <p className="mt-2 min-h-[1lh] [overflow-wrap:anywhere] text-xs text-fg-secondary">
-                  {tile.paused ? `Paused · ${tile.position}` : tile.position}
-                </p>
-                {tile.estimate && <EstimateLine estimate={tile.estimate} lines="min-h-[2lh] [overflow-wrap:anywhere]" className="mt-1" />}
-                {/* The actions at the foot of the card, starting on the text edge */}
-                <div className="mt-auto flex flex-wrap items-center gap-x-4 pt-2 text-xs">
-                  <span className="-ml-2.5">
-                    <LogButton reading={tile.reading} title={tile.title} />
-                  </span>
-                  {tile.ebookId && (
-                    <ReaderEntryLink readerPath={`/reader/${tile.ebookId}`} returnTo="/" className="text-command">
-                      Open eBook
-                    </ReaderEntryLink>
-                  )}
-                </div>
-              </div>
-            </article>
-          ))}
+      {count > 0 && (
+        <div className={`grid gap-4 ${columns} ${count === 3 ? "md:max-xl:[&>:nth-child(3)]:hidden" : ""}`} data-dashboard-activity="">
+          {books[0] && read(books[0])}
+          {episodes}
+          {books.slice(1).map(read)}
+        </div>
+      )}
+      {mixed && (
+        <div className="mt-4 flex flex-wrap justify-end gap-x-6 gap-y-2">
+          <SectionLink href="/reading">Reading</SectionLink>
+          <SectionLink href="/shows">Up next</SectionLink>
         </div>
       )}
       {goal && (

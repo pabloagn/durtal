@@ -8,7 +8,8 @@ import {
   resetDisposableDatabase,
 } from "./helpers/disposable-database";
 import { series } from "../shows/fixture";
-import { library, saveShow } from "@/lib/shows/store";
+import { library, librarySummary, saveShow } from "@/lib/shows/store";
+import { getShowPerson, saveShowPerson, withPeople } from "@/lib/shows/people";
 import { backupOf, type RequestData } from "@/lib/shows/tracking";
 
 const url = process.env.DURTAL_SHOWS_TEST_DATABASE_URL;
@@ -54,6 +55,41 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
   afterAll(async () => {
     await client?.end();
   });
+  it("reuses only unchanged summaries and sees edits made outside Shows", async () => {
+    const first = await librarySummary();
+    const second = await librarySummary();
+    expect(second.etag).toEqual(first.etag);
+    expect(second.library).toEqual(await library());
+    expect(second.library.shows[0].credits).toBe(first.library.shows[0].credits);
+    const work = first.library.shows[0].workId;
+    const [list] = await client!`insert into collections(name) values ('New') returning id`;
+    await client!`insert into collection_works(collection_id, work_id) values (${list.id}, ${work})`;
+    const listed = await librarySummary();
+    expect(listed.etag).not.toEqual(second.etag);
+    expect(listed.library.shows[0].collectionIds).toEqual([list.id]);
+    await client!`update collections set name='Renamed' where id=${list.id}`;
+    const renamed = await librarySummary();
+    expect(renamed.etag).not.toEqual(listed.etag);
+    expect(renamed.library.collections).toContainEqual({ id: list.id, name: "Renamed" });
+    await client!`update works set rating=3.5 where id=${work}`;
+    const rated = await librarySummary();
+    expect(rated.etag).not.toEqual(renamed.etag);
+    expect(rated.library.shows[0].log.showRating).toBe(3.5);
+    await run({ type: "edit", id: 88, tags: ["Comedy"] }, 1);
+    const edited = await librarySummary();
+    expect(edited.etag).not.toEqual(rated.etag);
+    await client!`update keywords set name='Drama' where name='Comedy'`;
+    const tagged = await librarySummary();
+    expect(tagged.etag).not.toEqual(edited.etag);
+    expect(tagged.library.shows[0].tags).toEqual(["Drama"]);
+    expect(tagged.library).toEqual(await library());
+    const nextDay = await librarySummary("2099-06-01");
+    expect(nextDay.etag).not.toEqual(tagged.etag);
+    expect(nextDay.library.today).toBe("2099-06-01");
+    expect(JSON.stringify(nextDay.library)).not.toContain("only on server");
+    await client!`delete from works where id=${work}`;
+    expect((await librarySummary("2099-06-01")).library.shows).toHaveLength(0);
+  });
   it("uses a single work, stable People links and a private raw snapshot", async () => {
     await run(add);
     const s = await read();
@@ -67,6 +103,100 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
     expect(
       await client!`select count(*)::int as n from editions where work_id=${s.workId}`,
     ).toMatchObject([{ n: 0 }]);
+  });
+  it("keeps the same portrait, cover and framing across People, credits, lookup and refresh", async () => {
+    const credit = series.credits[0];
+    const { id } = (await getShowPerson(credit.id))!;
+    await client!`insert into media(author_id,type,s3_key,crop_x,contrast,is_active)
+      values (${id},'poster','old.webp',40,99,false),(${id},'poster','face.webp',20,105,true),
+      (${id},'background','scene.webp',82,95,true)`;
+    const expected = {
+      portrait: "/api/s3/read?key=face.webp&w=400",
+      portraitCrop: { x: 20, contrast: 105 },
+    };
+    expect(await getShowPerson(credit.id)).toMatchObject({
+      ...expected, background: "/api/s3/read?key=scene.webp",
+      backgroundCrop: { x: 82, contrast: 95 },
+    });
+    const lookup = [{ id: credit.id, title: "Provider name" }, { id: 1000, title: "Unlinked" }];
+    expect(await withPeople(lookup)).toMatchObject([expected, lookup[1]]);
+    expect(lookup[0]).not.toHaveProperty("portrait");
+    const s = await read();
+    expect(s.credits[0]).toMatchObject(expected);
+    await run({ type: "refresh", id: 88 }, s.revision);
+    expect((await read()).credits[0]).toMatchObject(expected);
+    expect((await library()).shows[0].credits[0]).not.toHaveProperty("portrait");
+    const [{ data }] = await client!`select data from show_details where tmdb_id = 88`;
+    expect(data.credits[0]).not.toHaveProperty("portrait");
+    await client!`update media set is_active=(s3_key='old.webp') where author_id=${id} and type='poster'`;
+    expect((await read()).credits[0].portrait).toContain("old.webp");
+  });
+  it("saves a lookup-only person once without creating a book or attaching unrelated credits", async () => {
+    const actor = { ...series.credits[0], id: 981 };
+    const first = await saveShowPerson({
+      ...actor, birthday: "1985-04-16", aliases: ["N. Example"],
+      biography: "<p>Curated</p><script>never()</script>",
+    });
+    expect((await saveShowPerson({ ...actor, name: "Other name" })).id).toBe(first.id);
+    expect((await getShowPerson(actor.id))?.name).toBe(actor.name);
+    expect(await client!`select birth_year,zodiac_sign,bio from authors where id=${first.id}`)
+      .toMatchObject([{ birth_year: 1985, zodiac_sign: "aries", bio: "<p>Curated</p>" }]);
+    expect(await client!`select name from person_aliases where person_id=${first.id}`)
+      .toMatchObject([{ name: "N. Example" }]);
+    expect(await client!`select id from activity_events where entity_id=${first.id}`).toHaveLength(1);
+    expect(await client!`select kind from person_domains where person_id=${first.id}`).toMatchObject([{ kind: "show" }]);
+    expect(await client!`select * from work_credits where person_id=${first.id}`).toHaveLength(0);
+    expect(await client!`select * from catalogue_identifiers where person_id=${first.id} and provider='tmdb'`).toHaveLength(1);
+    expect((await read()).credits).toHaveLength(1);
+    const s = await read();
+    await run({ type: "refresh", id: 88 }, s.revision, { ...series, credits: [...series.credits, actor] });
+    expect((await read()).credits[1].href).toBe(first.href);
+    expect((await getShowPerson(series.credits[0].id))?.id).not.toBe(first.id);
+  });
+  it("projects ranking fields from earlier snapshots without sending the private provider payload", async () => {
+    const data = {
+      ...series,
+      id: 89,
+      score: 8.514,
+      extra: {
+        details: {
+          vote_count: 801,
+          popularity: 44.18,
+          first_air_date: "2005-03-02",
+          original_language: "it",
+          type: "Scripted",
+          tagline: "  Here we go.  ",
+          production_companies: [{ name: "A & B" }, { name: "A & B" }, { name: " " }],
+          secret: "private provider data",
+        },
+      },
+    };
+    await run({ type: "add", id: 89 }, undefined, data);
+    for (const detail of [undefined, 89]) {
+      const saved = (await library(detail, 89)).shows[0];
+      expect(saved).toMatchObject({
+        votes: 801,
+        score: 8.514,
+        popularity: 44.18,
+        firstAir: "2005-03-02",
+        originalLanguage: "it",
+        seriesType: "Scripted",
+        tagline: "Here we go.",
+        productionCompanies: ["A & B"],
+      });
+      expect(saved.extra).toBeUndefined();
+      expect(JSON.stringify(saved)).not.toContain("private provider data");
+    }
+    const first = (await library(89, 89)).shows[0];
+    await run({ type: "refresh", id: 89 }, first.revision, {
+      ...data,
+      votes: 803,
+      popularity: 66,
+    });
+    expect((await library(89, 89)).shows[0]).toMatchObject({
+      votes: 803,
+      popularity: 66,
+    });
   });
   it("saves and watches in one operation, without creating entries for unaired shows", async () => {
     const action = { type: "watchAll", id: 89 } as const;

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { CapAligned } from "@/components/shared/cap-aligned";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { ChevronRight, Loader2, X, Check, Trash2, SlidersHorizontal } from "lucide-react";
 import { Dialog, UnsavedChangesPrompt } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,13 @@ import { setActiveMedia, deleteMedia, bulkDeleteMedia } from "@/lib/actions/cata
 import { refusalMessage } from "@/lib/actions/refusal";
 
 type TabType = "poster" | "background" | "gallery";
+
+const PersonImagePicker = dynamic(() =>
+  import("./person-image-picker").then((m) => m.PersonImagePicker),
+);
+const DefaultPortrait = dynamic(() =>
+  import("./person-image-picker").then((m) => m.DefaultPortrait),
+);
 
 interface MediaItem {
   id: string;
@@ -78,6 +86,8 @@ interface MediaManagerDialogProps {
    */
   entityType?: "work" | "author" | "collection" | "perfume_variant" | "organization";
   entityId: string;
+  /** A linked People identity can also choose original TMDB artwork. */
+  tmdbPersonId?: number;
   title: string;
   /** Which tab to open on: defaults to "poster" */
   initialTab?: TabType;
@@ -132,6 +142,7 @@ export function MediaManagerDialog({
   onClose,
   entityType = "work",
   entityId,
+  tmdbPersonId,
   title,
   initialTab = "poster",
   slot = "portrait",
@@ -170,6 +181,7 @@ export function MediaManagerDialog({
   const [showUrlSection, setShowUrlSection] = useState(false);
   const [url, setUrl] = useState("");
   const [urlLoading, setUrlLoading] = useState(false);
+  const [picking, setPicking] = useState(false);
   const urlField = useRef<HTMLInputElement>(null);
   useFocusThroughBusy(urlLoading, urlField);
 
@@ -242,6 +254,8 @@ export function MediaManagerDialog({
   }, [open, initialTab]);
 
   function handleClose() {
+    if (urlLoading) return;
+    setPicking(false);
     setSelected(new Set());
     setShowUrlSection(false);
     setUrl("");
@@ -341,9 +355,11 @@ export function MediaManagerDialog({
 
   async function handleUrlSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = url.trim();
-    if (!trimmed) return;
+    await addUrl(url.trim());
+  }
 
+  async function addUrl(imageUrl: string, fromTmdb = false) {
+    if (!imageUrl || urlLoading) return;
     setUrlLoading(true);
     try {
       const res = await fetch("/api/media/from-url", {
@@ -353,7 +369,8 @@ export function MediaManagerDialog({
           entityType,
           entityId,
           mediaType: activeTab,
-          imageUrl: trimmed,
+          imageUrl,
+          ...(fromTmdb ? { attribution: { credit: "TMDB" } } : {}),
         }),
       });
 
@@ -362,9 +379,10 @@ export function MediaManagerDialog({
         throw new Error(data.error || `Could not add the ${noun} from the URL`);
       }
 
-      setUrl("");
+      if (!fromTmdb) setUrl("");
       toast.success(`${noun.charAt(0).toUpperCase() + noun.slice(1)} added`);
       await refreshItems();
+      if (picking) setPicking(false);
       router.refresh();
       triggerActivityRefresh();
     } catch (err) {
@@ -417,7 +435,7 @@ export function MediaManagerDialog({
       <div className="space-y-4">
         {/* Which images: one choice of a few, and it says which is chosen
             (SLN-905). Unsaved adjustments ask first (SLN-902) */}
-        <div className="border-b border-glass-border pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-glass-border pb-2 max-[360px]:[&_[role=radio]]:px-2">
           <SegmentedControl
             options={tabs.map((tab) => ({ value: tab.key, label: tab.label }))}
             value={activeTab}
@@ -425,7 +443,17 @@ export function MediaManagerDialog({
               if (key !== activeTab) unlessUnsaved(() => handleTabChange(key));
             }}
             ariaLabel="Images"
+            disabled={urlLoading}
           />
+          {monochrome && tmdbPersonId && !isGallery && (
+            <Button
+              type="button"
+              disabled={loading || urlLoading}
+              onClick={() => unlessUnsaved(() => setPicking(true))}
+            >
+              Choose from TMDB
+            </Button>
+          )}
         </div>
 
         {loading ? (
@@ -453,6 +481,12 @@ export function MediaManagerDialog({
                       onSaved={() => { void refreshItems(); router.refresh(); }}
                     />
                   </>
+                ) : monochrome && tmdbPersonId && activeTab === "poster" && !items.length ? (
+                  <DefaultPortrait
+                    personId={tmdbPersonId}
+                    busy={urlLoading}
+                    onChoose={(src) => addUrl(src, true)}
+                  />
                 ) : (
                   <p className="py-3 text-sm text-fg-secondary">
                     No active {noun}
@@ -664,7 +698,7 @@ export function MediaManagerDialog({
               />
             )}
 
-            {items.length === 0 && !loading && (
+            {items.length === 0 && !loading && !(monochrome && tmdbPersonId && !isGallery) && (
               <p className="py-4 text-center text-sm text-fg-secondary">
                 {noun === "image" ? "No image uploaded yet" : `No ${noun} images uploaded yet`}
               </p>
@@ -770,6 +804,16 @@ export function MediaManagerDialog({
   return (
     <>
       {manager}
+      {open && picking && monochrome && tmdbPersonId && activeTab !== "gallery" && (
+        <PersonImagePicker
+          personId={tmdbPersonId}
+          slot={activeTab}
+          name={title}
+          busy={urlLoading}
+          onChoose={(src) => addUrl(src, true)}
+          onClose={() => setPicking(false)}
+        />
+      )}
       {leaving && (
         <UnsavedChangesPrompt
           prompt={{

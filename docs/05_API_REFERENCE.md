@@ -1514,9 +1514,25 @@ These routes keep the TMDB read token on the server. Replies are private and unc
 
 | Route | Behaviour |
 | --- | --- |
-| `GET /api/shows/search` | Search TV and People together by `q` and `page`. An empty query shows weekly trends. |
+| `GET /api/shows/search` | Search TV and People together by `q` and `page`. With no query, use `feed=trending` (weekly default), `feed=top_rated` or `feed=popular`. Pages run from 1 to 500. |
 | `GET /api/shows/preview/[id]` | Read a series by numeric TMDB ID, including seasons, roles, images and streaming options. Use `summary=1` to preview aggregate credits and season summaries in one request. Neither mode saves a show. |
 | `GET /api/shows/person/[id]` | Return the person, combined credits and a link to their existing Durtal record when available. |
 | `GET /api/shows/alerts` | Check a rotating group of tracked series and favourite performers. The client compares the results with its last visit. |
-| `GET /api/shows/library` | Return saved and removed shows, collections and the current app date. Supply `detail` with a TMDB ID to include full episode text, images and provider offers for that show. Raw provider snapshots stay on the server. |
+| `GET /api/shows/library` | Return saved and removed shows, collections and the current app date. When available each show includes TMDB `score`, `votes`, `popularity`, `firstAir`, `originalLanguage` and `seriesType`. Personal `rating` is separate. Supply `detail` with a TMDB ID to include full episode text, images and provider offers for that show. Raw provider snapshots stay on the server. |
 | `POST /api/shows/library` | Submit JSON with an action, request UUID and current revision for edits. Library additions, schedules, viewings, reviews, tags, lists, marks, artwork, backups, removal and restoration are atomic per show. The `watchAll` action accepts a TMDB series ID and saves missing aired regular episodes with unknown viewing dates, including for a new show. `edit` accepts optional `posterFrame` and `backdropFrame` values with `x`, `y` and `zoom`, or null to reset. Deletion requires prior removal. Invalid input returns 400 and stale edits return 409. |
+
+#### Import a Bingers library
+
+Run the local client against the port serving Durtal. Preview a Bingers ZIP first, then use the same command with `--apply` to write. The client opens the file locally. It never uploads the ZIP, uses a database connection or needs a schema migration.
+
+```sh
+pnpm shows:ingest /path/to/bingers-export.zip --port 3110
+pnpm shows:ingest /path/to/bingers-export.zip --port 3110 --apply
+```
+
+- **Matching** uses the TMDB series ID, title and year, then the season and episode numbers in the Durtal schedule. A gap stops the import unless the adjacent episode explicitly names both parts of the same broadcast and both parts have the same viewing time. A combined pair counts as one viewing.
+- **New series** use `GET /api/shows/preview/[id]` and the existing `POST /api/shows/library` import action. Durtal fetches its own metadata and links People. The series and all its watches are saved together. Unwatched series go to Watchlist by default. Use `--watching` to keep Bingers’ watching label for unstarted series.
+- **Existing series** keep their artwork, ratings, shelves, lists, notes and viewing dates. Only missing episodes are submitted through the revision-checked history action. The importer refuses to restore archived titles. Each write is verified. After an interruption, run the preview again. Saved episodes are skipped.
+- **Dates** are recorded at day precision. If all episodes of a multi-episode series share one timestamp within two minutes of the series being added, those watches default to undated. Use `--bulk-dates` to retain that day. Bingers addition timestamps determine the order of new series, while Durtal records when it saved each one.
+- **Films** use the separate TMDB movie namespace and the authenticated `/api/interchange/import` route with a dry run before saving. A movie marked following is tracked without a viewing. For port 3110 the client reads `DURTAL_API_TOKEN` and `TMDB_READ_ACCESS_TOKEN` from the environment or local env files. For a disposable preview, provide its own credentials in the environment.
+- **Supported export** has four CSVs named `library`, `watches`, `ratings` and `lists`. Non-empty ratings or lists, repeat plays, hidden or stopped entries, inconsistent IDs, and unrecognised statuses require review and stop the preview. A failed write stops the run without undoing earlier successful series.

@@ -26,11 +26,12 @@ export default async function PaintingsPage({
   searchParams: Promise<ListSearchParams>;
 }) {
   // Whether any painting exists, read beside the address
-  const any = getPaintingCount();
+  const count = getPaintingCount();
   const params = await searchParams;
   const tabs = <DomainSwitch current="painting" searchParams={params} />;
   // With none, no toolbar over nothing: one empty state with one Add (SLN-842)
-  if (!(await any)) {
+  const all = await count;
+  if (!all) {
     return (
       <EmptyIndex
         title="Paintings"
@@ -59,7 +60,7 @@ export default async function PaintingsPage({
           </div>
         }
       >
-        <PaintingResults params={params} />
+        <PaintingResults params={params} all={all} />
       </Suspense>
     </>
   );

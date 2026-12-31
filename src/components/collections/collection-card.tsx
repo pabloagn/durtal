@@ -84,6 +84,7 @@ export function CollectionCard({
   return (
     <div className="catalogue-card group relative rounded-sm border border-glass-border bg-bg-secondary card-interactive">
       <Link
+        prefetch={false}
         href={`/collections/${collection.id}`}
         aria-label={`Open ${collection.name}`}
         className="absolute inset-0 z-10 rounded-sm"

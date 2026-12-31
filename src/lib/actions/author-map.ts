@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { and } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { buildAuthorFilterConditions } from "@/lib/actions/utils/author-filters";
-import { authorSearchCondition } from "@/lib/actions/utils/author-search";
+import { personSearchCondition } from "@/lib/actions/utils/author-search";
 import { bookPersonCondition } from "@/lib/catalogue/person-boundary";
 import { mediaUrl } from "@/lib/s3/media-url";
 
@@ -43,12 +43,11 @@ export async function getAuthorsForMap(opts?: {
 }): Promise<AuthorMapPoint[]> {
   const { search, filters } = opts ?? {};
 
-  const filterConditions = await buildAuthorFilterConditions(filters);
-  if (filterConditions === null) return [];
+  const filterConditions = buildAuthorFilterConditions(filters);
 
   const conditions: SQL[] = [bookPersonCondition, ...filterConditions];
 
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -135,7 +134,7 @@ export async function getAuthorsForMap(opts?: {
     points.push({
       id: row.id,
       name: row.name,
-      slug: row.slug ?? "",
+      slug: row.slug ?? row.id,
       latitude,
       longitude,
       locationName,

@@ -50,6 +50,29 @@ interface EntityFiltersProps {
   className?: string;
 }
 
+export function SortDirection({ effectiveOrder, onReverse, className = "" }: {
+  effectiveOrder: "asc" | "desc";
+  onReverse: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      data-sort-direction=""
+      type="button"
+      onClick={onReverse}
+      aria-label={effectiveOrder === "asc" ? "Ascending, reverse the order" : "Descending, reverse the order"}
+      data-tooltip="Reverse the order"
+      className={`flex h-8 w-8 items-center justify-center rounded-sm border border-glass-border text-fg-secondary transition-colors hover:bg-bg-tertiary hover:text-fg-primary pointer-coarse:h-11 pointer-coarse:w-11 ${className}`}
+    >
+      {effectiveOrder === "asc" ? (
+        <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} />
+      ) : (
+        <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+      )}
+    </button>
+  );
+}
+
 export function EntityFilters({
   basePath,
   sortOptions,
@@ -188,19 +211,11 @@ export function EntityFilters({
             className="min-w-36"
           />
         </div>
-        <button
-          type="button"
-          onClick={() => pickSort(currentSort)}
-          aria-label={effectiveOrder === "asc" ? "Ascending, reverse the order" : "Descending, reverse the order"}
-          data-tooltip="Reverse the order"
-          className={`flex h-8 w-8 items-center justify-center rounded-sm border border-glass-border text-fg-secondary transition-colors hover:bg-bg-tertiary hover:text-fg-primary pointer-coarse:h-11 pointer-coarse:w-11 ${sortMenu ? "" : "sm:hidden sideways:flex"}`}
-        >
-          {effectiveOrder === "asc" ? (
-            <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} />
-          ) : (
-            <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} />
-          )}
-        </button>
+        <SortDirection
+          effectiveOrder={effectiveOrder}
+          onReverse={() => pickSort(currentSort)}
+          className={sortMenu ? "" : "sm:hidden sideways:flex"}
+        />
         {!sortMenu && sortOptions.map((opt) => (
           <button
             key={opt.value}

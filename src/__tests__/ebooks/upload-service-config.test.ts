@@ -86,6 +86,8 @@ describe("readPrivateConfig", () => {
   it("refuses a file others can read, a shared folder, a symlink and extra keys", async () => {
     const file = path.join(folder, "bridge.json");
     await writeFile(file, JSON.stringify(bridge), { mode: 0o644 });
+    // A private umask can narrow the creation mode to 0600.
+    await chmod(file, 0o644);
     await expect(readPrivateConfig(file, uploadBridgeConfigSchema)).rejects.toThrow("mode 0600");
     await chmod(file, 0o600);
     await chmod(folder, 0o755);

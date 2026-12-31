@@ -105,6 +105,24 @@ describe("the Filter panel and the keyboard", () => {
       expect(label.className).toContain(c);
   });
 
+  it("moves among filter sections with a single tab stop and wraps at the ends", () => {
+    render(true);
+    act(() => button("Filter").click());
+    const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    const move = (from: number, key: string, to: number) => {
+      act(() => { tabs[from].dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+      expect(document.activeElement).toBe(tabs[to]);
+      expect(tabs[to].tabIndex).toBe(0);
+      expect(tabs[1 - to].tabIndex).toBe(-1);
+      expect(tabs[to].getAttribute("aria-controls")).toBe(host.querySelector('[role="tabpanel"]')?.id);
+      expect(host.querySelector('[role="tabpanel"]')?.getAttribute("aria-label")).toBe(tabs[to].textContent);
+    };
+    move(0, "ArrowUp", 1);
+    move(1, "ArrowDown", 0);
+    move(0, "End", 1);
+    move(1, "Home", 0);
+  });
+
   it("draws a section tab's ring inside the tab", () => {
     render(true);
     act(() => button("Filter").click());

@@ -45,6 +45,7 @@ export function ReadingTabs() {
         {readingTabs(pathname).map((tab) => (
           <li key={tab.href} className="shrink-0">
             <Link
+              prefetch={false}
               href={tab.href}
               aria-current={tab.current ? "page" : undefined}
               className={`inline-flex h-8 items-center whitespace-nowrap rounded-sm border px-3 text-sm transition-colors pointer-coarse:h-11 ${

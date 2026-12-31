@@ -27,7 +27,7 @@ function currentIndex(sections: RailSection[]) {
   return index;
 }
 
-function goTo(id: string) {
+export function goToSection(id: string) {
   const element = document.getElementById(id);
   if (!element) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -74,7 +74,7 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
 
   const jump = useCallback((event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     event.preventDefault();
-    goTo(id);
+    goToSection(id);
   }, []);
 
   if (sections.length < 3) return null;
@@ -83,11 +83,11 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
     <>
       <nav
         aria-label={label}
-        className="section-rail group fixed right-1.5 top-1/2 z-30 hidden -translate-y-1/2 md:block pointer-coarse:hidden print:hidden"
+        className="section-rail group fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 md:pointer-fine:block print:hidden"
         data-section-rail=""
       >
         {/* The ticks: a picture of the outline. The names below carry it for a screen reader */}
-        <div aria-hidden="true" className="flex flex-col items-end gap-2.5 py-3 pl-3 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
+        <div aria-hidden="true" className="flex flex-col items-end gap-2.5 py-3 pl-2 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
           {sections.map((section, i) => (
             <span
               key={section.id}
@@ -143,7 +143,7 @@ export function SectionRail({ sections, label }: { sections: RailSection[]; labe
                 key={section.id}
                 checked={i === current}
                 shortcut={i === current ? <Check className="h-4 w-4" strokeWidth={1.5} aria-hidden /> : undefined}
-                onClick={() => goTo(section.id)}
+                onClick={() => goToSection(section.id)}
               >
                 {section.label}
               </DropdownMenuItem>

@@ -37,6 +37,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }
 vi.mock("@/lib/activity/record", () => ({ recordActivity: vi.fn() }));
 import { getLibraryStats, getWorks } from "@/lib/actions/works";
 import { getAuthors } from "@/lib/actions/authors";
+import { dashboardShelves } from "@/lib/catalogue/dashboard";
 
 describe.skipIf(!url)("the dashboard's shelves and their View all lists", () => {
   const c = client!;
@@ -69,12 +70,16 @@ describe.skipIf(!url)("the dashboard's shelves and their View all lists", () => 
   it("Recent additions opens on the library's newest books", async () => {
     const stats = await getLibraryStats({ shelf: 8 });
     const list = await getWorks({ sort: "recent", limit: 8 });
+    const { recent } = await dashboardShelves("book", 8);
+    expect(recent.map((w) => w.id)).toEqual(list.map((w) => w.id));
     expect(stats.recentWorks.map((w) => w.id)).toEqual(list.map((w) => w.id));
   });
 
   it("Highest rated opens on the library's rating order, equal ratings included", async () => {
     const stats = await getLibraryStats({ shelf: 4 });
     const list = await getWorks({ sort: "rating", limit: 4 });
+    const { rated } = await dashboardShelves("book", 4);
+    expect(rated.map((w) => w.id)).toEqual(list.map((w) => w.id));
     expect(stats.topRatedWorks.map((w) => w.id)).toEqual(list.map((w) => w.id));
     expect(new Set(list.map((w) => w.rating))).toEqual(new Set([5]));
   });

@@ -42,10 +42,10 @@ const list = "divide-y divide-glass-border rounded-sm border border-glass-border
 /** One ingestion run (SLN-494): the reconciliation, then its files by outcome. Read only. */
 export default async function IngestionRunPage({ params, searchParams }: { params: Promise<{ runId: string }>; searchParams: Promise<Params> }) {
   const [{ runId }, query] = await Promise.all([params, searchParams]);
-  const run = await loadRun(runId);
-  if (!run) notFound();
+  if (!isUuid(runId)) notFound();
   const shown = Object.fromEntries(RUN_SECTIONS.map((s) => [s.key, shownRows(query[s.key])])) as Record<RunSectionKey, number>;
-  const sections = await runSections(run.id, shown);
+  const [run, sections] = await Promise.all([loadRun(runId), runSections(runId, shown)]);
+  if (!run) notFound();
   const state = runStateLabel(run);
   const r = run.reconciliation;
   const blocking = r?.exceptions.filter((e) => e.blocking) ?? [];

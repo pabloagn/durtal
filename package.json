@@ -18,6 +18,7 @@
     "db:studio": "drizzle-kit studio",
     "ebooks:verify": "tsx --tsconfig tsconfig.json scripts/ebooks/verify.ts",
     "ebooks:ingest": "tsx --tsconfig tsconfig.json scripts/ebooks/ingest.ts",
+    "shows:ingest": "tsx --tsconfig tsconfig.json scripts/shows/ingest.ts",
     "ebooks:reconcile": "tsx --tsconfig tsconfig.json scripts/ebooks/reconcile.ts",
     "ebooks:match": "tsx --tsconfig tsconfig.json scripts/ebooks/match.ts",
     "ebooks:calibre-snapshot": "tsx --tsconfig tsconfig.json scripts/ebooks/calibre-snapshot.ts",

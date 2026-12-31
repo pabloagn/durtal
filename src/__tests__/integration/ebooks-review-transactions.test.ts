@@ -1,3 +1,5 @@
+import { loadReviewQueue } from "@/lib/ebooks/review-queue/queries";
+import { parseReviewParams } from "@/lib/ebooks/review-queue/params";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
@@ -191,6 +193,24 @@ describe.skipIf(!url)("review store on disposable PostgreSQL", () => {
     await c`update activity_events set created_at='4000-01-01 BC'::timestamptz where id=${prepared.request.operation.operationId}`;
     await expect(applyEbookReview(prepared.request, "0".repeat(64), ctx)).rejects.toMatchObject({ code: "operation_collision" });
     expect(await ledger()).toHaveLength(1);
+  });
+
+  it("selects one page from the same snapshot as section totals, including empty filters", async () => {
+    await c`insert into ebooks(title,language,import_source)
+      select 'Extra ' || n,'en','folder' from generate_series(1,21) n`;
+    const queue = await loadReviewQueue(database, parseReviewParams({ section: "duplicate", page: "9" }));
+    expect(queue.counts.to_choose).toBe(22);
+    expect(queue.page).toBe(2);
+    expect(queue.sections).toHaveLength(1);
+    expect(queue.sections[0].key).toBe("to_choose");
+    expect(queue.sections[0].rows).toHaveLength(2);
+    expect(queue.sections[0].rows.find((r) => r.id === ebookId)?.files[0].format).toBe("epub");
+    const empty = await loadReviewQueue(database, parseReviewParams({ language: "fr", page: "3" }));
+    expect(empty).toMatchObject({ sections: [], page: 1, languages: ["en"] });
+    await c`update ebooks set match_tier='duplicate' where id=${ebookId}`;
+    const chosen = await loadReviewQueue(database, parseReviewParams({ section: "duplicate" }));
+    expect(chosen.sections[0].key).toBe("duplicate");
+    expect(chosen.sections[0].rows.map((r) => r.id)).toEqual([ebookId]);
   });
 
   describe.each(["transaction", "batch"] as const)("%s driver", (driver) => {
@@ -595,6 +615,12 @@ describe.skipIf(!url)("review store on disposable PostgreSQL", () => {
       expect(history.decisions.map((decision) => decision.action)).toEqual(["undo", action]);
       expect(history.decisions[0].message).toBe("Returned to review.");
       expect(history.total).toBe(2);
+      // Clock corrections must not put the original action above its Undo.
+      await c`update activity_events set created_at='2021-01-01T00:00:00Z' where id=${result.operation.operationId}`;
+      await c`update activity_events set created_at='2021-01-01T00:00:01Z' where id=${original.receipt.operation.operationId}`;
+      const corrected = await getEbookDecisions(ebookId, database);
+      expect(corrected.decisions.map((entry) => entry.action)).toEqual(["undo", action]);
+      expect(corrected.decisions[0]).not.toHaveProperty("version");
     });
 
     it("commits concurrent confirmation once and replays after cache loss and target deletion", async () => {

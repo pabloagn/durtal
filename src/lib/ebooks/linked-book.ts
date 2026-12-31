@@ -41,6 +41,16 @@ export async function getLinkedBook(
   instanceId: string,
   database: Database = db,
 ): Promise<LinkedBook | null> {
+  return linkedBookWhere(sql`i.id = ${instanceId}::uuid`, database);
+}
+
+/** Start the linked card alongside the detail query without waiting for its copy ID. */
+export function getLinkedBookForEbook(ebookId: string, database: Database = db) {
+  return linkedBookWhere(sql`i.id = (select instance_id from ebooks
+    where id = ${ebookId}::uuid and match_state = 'linked')`, database);
+}
+
+async function linkedBookWhere(condition: SQL, database: Database): Promise<LinkedBook | null> {
   const [row] = resultRows<{
     work_id: string; slug: string | null; title: string; authors: string[] | null;
     edition_cover: string | null; poster: Poster | null; work_cover: string | null; publisher: string | null; year: number | null;
@@ -61,7 +71,7 @@ export async function getLinkedBook(
       ${readingStateSql(sql`w.id`)} as reading_state, ${openReadingPercentSql(sql`w.id`)} as reading_percent
     from instances i join editions e on e.id = i.edition_id join works w on w.id = e.work_id
     left join locations l on l.id = i.location_id
-    where i.id = ${instanceId}::uuid`));
+    where ${condition}`));
   if (!row) return null;
   // The e-book edition's own cover first; else the book's, as its library
   // card shows it: the poster, else the cover edition's (SLN-1286)

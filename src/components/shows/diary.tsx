@@ -1,66 +1,52 @@
 "use client";
-import { useState } from "react";
+import { useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { NumberTiles, RankList } from "@/components/reading/stats-parts";
-import { RatingStars } from "@/components/shared/rating";
+import { n } from "@/lib/reading/charts";
 import { SectionHeading } from "@/components/shared/section-heading";
 import { Button, buttonClass } from "@/components/ui/button";
-import type { ShowFilters } from "@/lib/shows/library-filters";
+import { showFilterHref } from "@/lib/shows/library-filters";
+import { parsePagination } from "@/lib/utils/pagination";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDuration } from "@/lib/ebooks/run-text";
 import { countLabel } from "@/lib/utils/format";
 import { diary, insights, type Entry } from "@/lib/shows/diary";
 import { useShows } from "./provider";
+import { EpisodeList, ShowFilterBar } from "./common";
+import { EpisodeSummary } from "./episode-summary";
 import {
-  EpisodeList,
-  EpisodeListItem,
-  ShowFilterBar,
-  displayDate,
-  code,
-} from "./common";
+  changeEpisodeFilters,
+  episodeFilters,
+  filterQuery,
+  releaseMonth,
+  replaceShowParams,
+  selectedEpisodes,
+} from "./view-state";
 
-function DiaryRow({ entry }: { entry: Entry }) {
-  const { show, episode, date, repeat } = entry;
-  const review = show.reviews["episode:" + episode.id];
-  const rating = show.log.episodeRatings[episode.id];
-  return (
-    <EpisodeListItem show={show} episode={episode}>
-      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
-        <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-          <p className="type-item-title">{show.title}</p>
-          <p className="text-xs text-fg-secondary">
-            <span className="whitespace-nowrap tabular-nums">
-              {code(episode)}
-            </span>
-            {episode.title && " · " + episode.title}
-          </p>
-          {review?.review && (
-            <p className="line-clamp-2 text-sm text-fg-secondary">
-              {review.review}
-            </p>
-          )}
-        </div>
-        {(date || rating != null || repeat) && (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro text-fg-secondary sm:flex-col sm:items-end">
-            {date && <time dateTime={date}>{displayDate(date)}</time>}
-            {rating != null && <RatingStars value={rating} />}
-            {repeat && <span>Rewatch</span>}
-          </div>
-        )}
-      </div>
-    </EpisodeListItem>
-  );
-}
+const viewingYear = (entry: Entry) => entry.date?.slice(0, 4) ?? "unknown";
+
 export function ShowDiary() {
   const { shows } = useShows();
-  const [filters, setFilters] = useState<ShowFilters>({});
-  const [limit, setLimit] = useState(40);
-  function update(next: ShowFilters) {
-    setFilters(next);
-    setLimit(40);
-  }
-  const all = diary(shows);
+  const params = useSearchParams();
+  const { page } = parsePagination(params);
+  const limit = 40 * page;
+  const all = useMemo(() => diary(shows), [shows]);
+  const options = useMemo(
+    () => episodeFilters(all, "year", viewingYear),
+    [all],
+  );
+  const search = filterQuery(params);
+  const { filters, selected, stats } = useMemo(() => {
+    const filters = selectedEpisodes(new URLSearchParams(search), options);
+    const selected = all.filter(
+      (e) =>
+        (!filters.year.length || filters.year.includes(viewingYear(e))) &&
+        (!filters.show.length || filters.show.includes(String(e.show.id))),
+    );
+    return { filters, selected, stats: insights(selected) };
+  }, [all, options, search]);
   if (!all.length)
     return (
       <EmptyState
@@ -75,16 +61,6 @@ export function ShowDiary() {
         }
       />
     );
-  const years = Array.from(
-    new Set(all.map((e) => e.date?.slice(0, 4) ?? "unknown")),
-  );
-  const selected = all.filter(
-    (e) =>
-      (!filters.year?.length ||
-        filters.year.includes(e.date?.slice(0, 4) ?? "unknown")) &&
-      (!filters.show?.length || filters.show.includes(String(e.show.id))),
-  );
-  const stats = insights(selected);
   const groups = new Map<string, Entry[]>();
   for (const entry of selected.slice(0, limit)) {
     const month = entry.date?.slice(0, 7) ?? "";
@@ -92,32 +68,12 @@ export function ShowDiary() {
     groups.get(month)!.push(entry);
   }
   return (
-    <div className="@container space-y-6">
+    <div className="@container space-y-8">
       <ShowFilterBar
         label="Viewing history filters"
-        groups={[
-          {
-            key: "year",
-            label: "Viewing year",
-            options: years.map((value) => ({
-              value,
-              label: value === "unknown" ? "Undated" : value,
-            })),
-          },
-          {
-            key: "show",
-            label: "Show",
-            options: shows
-              .filter((s) => s.log.events.length)
-              .sort((a, b) => a.title.localeCompare(b.title))
-              .map((s) => ({
-                value: String(s.id),
-                label: s.title + (s.archived ? " (removed)" : ""),
-              })),
-          },
-        ]}
+        groups={options}
         filters={filters}
-        onChange={update}
+        onChange={changeEpisodeFilters}
       >
         <p className="text-sm text-fg-secondary" aria-live="polite">
           {filters.year?.length || filters.show?.length
@@ -130,17 +86,22 @@ export function ShowDiary() {
           <div data-show-totals="">
             <NumberTiles
               tiles={[
-                { label: "Shows", value: String(stats.count) },
-                { label: "Viewings", value: String(selected.length) },
-                { label: "Rewatches", value: String(stats.repeats) },
+                { label: "Shows", value: n(stats.count) },
+                { label: "Viewings", value: n(selected.length) },
+                { label: "Rewatches", value: n(stats.repeats) },
                 {
                   label: stats.unknown ? "Known runtime" : "Time watched",
-                  value: stats.runtime
-                    ? formatDuration(stats.runtime * 60).replace(
-                        / (h|min)/g,
-                        "\u00a0$1",
-                      )
-                    : "—",
+                  value:
+                    stats.runtime >= 60
+                      ? (stats.runtime / 60).toLocaleString("en", {
+                          maximumFractionDigits: 1,
+                        }) + "\u00a0h"
+                      : stats.runtime
+                        ? formatDuration(stats.runtime * 60)
+                        : "—",
+                  spoken: stats.runtime
+                    ? formatDuration(stats.runtime * 60)
+                    : "No known runtime",
                 },
               ]}
             />
@@ -151,15 +112,35 @@ export function ShowDiary() {
                 Most watched genres and directors
               </summary>
               <div className="mt-4 grid gap-6 sm:grid-cols-2">
-                <RankList title="Genres" items={stats.byGenre} />
+                <RankList
+                  title="Genres"
+                  items={stats.byGenre.map((item) => ({
+                    ...item,
+                    href: showFilterHref("genre", item.label),
+                  }))}
+                />
                 <RankList
                   title="Directors"
-                  items={stats.directors}
+                  items={stats.directors.map((item) => {
+                    if (!item.href.startsWith("/shows?")) return item;
+                    const href = new URLSearchParams(params.toString());
+                    const person = new URLSearchParams(
+                      item.href.slice("/shows?".length),
+                    ).get("person");
+                    if (!person) return item;
+                    href.set("person", person);
+                    return { ...item, href: "/shows?" + href };
+                  })}
                   tone="blue"
                 />
               </div>
+              {stats.runtime >= 60 && (
+                <p className="mt-4 text-xs text-fg-secondary">
+                  Time watched · {formatDuration(stats.runtime * 60)}
+                </p>
+              )}
               {stats.unknown > 0 && (
-                <p className="type-caption mt-4">
+                <p className="mt-2 text-xs text-fg-secondary">
                   {countLabel(stats.unknown, "viewing")} without a known
                   runtime.
                 </p>
@@ -168,21 +149,15 @@ export function ShowDiary() {
           )}
           {[...groups].map(([month, entries]) => (
             <section key={month}>
-              <SectionHeading
-                title={
-                  month
-                    ? new Date(month + "-01T12:00:00").toLocaleDateString(
-                        "en-GB",
-                        { month: "long", year: "numeric" },
-                      )
-                    : "Undated"
-                }
-              />
+              <SectionHeading title={month ? releaseMonth(month) : "Undated"} />
               <EpisodeList>
                 {entries.map((entry) => (
-                  <DiaryRow
+                  <EpisodeSummary
                     key={entry.show.id + "-" + entry.eventId}
-                    entry={entry}
+                    show={entry.show}
+                    episode={entry.episode}
+                    date={entry.date}
+                    viewing={entry}
                   />
                 ))}
               </EpisodeList>
@@ -190,7 +165,7 @@ export function ShowDiary() {
           ))}
           {selected.length > limit && (
             <div className="flex justify-center">
-              <Button onClick={() => setLimit((n) => n + 40)}>
+              <Button onClick={() => replaceShowParams(() => {}, page + 1)}>
                 Earlier viewings
               </Button>
             </div>
@@ -200,7 +175,11 @@ export function ShowDiary() {
         <EmptyState
           icon={BookOpen}
           title="No viewings match"
-          action={<Button onClick={() => update({})}>Clear filters</Button>}
+          action={
+            <Button onClick={() => changeEpisodeFilters({})}>
+              Clear filters
+            </Button>
+          }
         />
       )}
     </div>

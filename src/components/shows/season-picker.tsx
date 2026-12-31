@@ -82,7 +82,7 @@ export function SeasonPicker({
         ref={group}
         role="radiogroup"
         aria-label="Season"
-        className="relative flex shrink-0 gap-2"
+        className="relative grid w-full shrink-0 auto-cols-[minmax(max-content,8rem)] grid-flow-col gap-2"
       >
         {seasons.map((s, index) => {
           const active = value === s.number;
@@ -97,7 +97,7 @@ export function SeasonPicker({
               aria-describedby={description}
               tabIndex={active ? 0 : -1}
               className={
-                "flex min-h-11 min-w-22 shrink-0 snap-start flex-col items-center justify-center whitespace-nowrap rounded-sm border px-2 py-1 text-xs transition-colors " +
+                "flex min-h-11 min-w-20 snap-start flex-col items-center justify-center whitespace-nowrap rounded-sm border px-1.5 py-1.5 text-xs transition-colors " +
                 (active
                   ? "border-accent-primary/40 bg-selection-bg text-fg-primary"
                   : "border-glass-border text-fg-secondary hover:bg-bg-tertiary hover:text-fg-primary")

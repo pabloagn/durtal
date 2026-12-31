@@ -11,8 +11,8 @@ const DECISIONS: Record<string, string> = {
   restore: "Returned to review", unlink: "Unlinked", undo: "Decision undone",
 };
 type Item =
-  | { kind: "ingest"; at: string; entry: EbookDetail["history"][number] }
-  | { kind: "decision"; at: string; entry: EbookDecision };
+  | { kind: "ingest"; entry: EbookDetail["history"][number] }
+  | { kind: "decision"; entry: EbookDecision };
 const day = (at: string) => new Date(at).toISOString().slice(0, 10);
 
 /**
@@ -22,10 +22,16 @@ const day = (at: string) => new Date(at).toISOString().slice(0, 10);
 export function EbookHistory({ ebook, decisions, decisionTotal }: {
   ebook: Pick<EbookDetail, "history" | "historyTotal">; decisions: EbookDecision[]; decisionTotal: number;
 }) {
-  const items: Item[] = [
-    ...ebook.history.map((entry) => ({ kind: "ingest" as const, at: entry.createdAt, entry })),
-    ...decisions.map((entry) => ({ kind: "decision" as const, at: entry.createdAt, entry })),
-  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  // Interleave the two newest-first lists without reordering a decision
+  // and its Undo when their transaction clocks disagree.
+  const items: Item[] = [];
+  let run = 0;
+  for (const entry of decisions) {
+    while (run < ebook.history.length && Date.parse(ebook.history[run].createdAt) >= Date.parse(entry.createdAt))
+      items.push({ kind: "ingest", entry: ebook.history[run++] });
+    items.push({ kind: "decision", entry });
+  }
+  for (; run < ebook.history.length; run++) items.push({ kind: "ingest", entry: ebook.history[run] });
   const total = ebook.historyTotal + decisionTotal;
   return <>
     <SectionHeading title="History" count={total} />
@@ -34,7 +40,7 @@ export function EbookHistory({ ebook, decisions, decisionTotal }: {
         {items.map((item) => item.kind === "ingest" ? (
           <li key={`run-${item.entry.id}`} className="py-3 text-sm">
             <Link href={`/ebooks/runs/${item.entry.runId}`} className="text-accent-primary">
-              {day(item.at)} · {item.entry.host ?? "Browser upload"}
+              {day(item.entry.createdAt)} · {item.entry.host ?? "Browser upload"}
             </Link>
             <p className="mt-1 text-xs text-fg-secondary [overflow-wrap:anywhere]">
               {item.entry.path} · {item.entry.reason ?? item.entry.outcome?.replace(/_/g, " ") ?? "Recorded"}
@@ -42,7 +48,7 @@ export function EbookHistory({ ebook, decisions, decisionTotal }: {
           </li>
         ) : (
           <li key={`decision-${item.entry.id}`} className="py-3 text-sm">
-            <p>{day(item.at)} · {DECISIONS[item.entry.action] ?? "Reviewed"}</p>
+            <p>{day(item.entry.createdAt)} · {DECISIONS[item.entry.action] ?? "Reviewed"}</p>
             {item.entry.message && <p className="mt-1 text-xs text-fg-secondary">{effectWords(item.entry.message, "done")}</p>}
           </li>
         ))}

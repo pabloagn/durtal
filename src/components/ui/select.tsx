@@ -10,6 +10,7 @@ import {
   type ChangeEvent,
 } from "react";
 import { ChevronDown, HelpCircle } from "lucide-react";
+import { floatChoices, revealChoice } from "./floating-panel";
 import { isComposing } from "@/lib/shortcuts/shortcuts";
 import { acquireSurface } from "@/lib/ui/surface-state";
 
@@ -44,6 +45,8 @@ interface SelectProps {
    * and no label.
    */
   compact?: boolean;
+  /** Open within the visible page or dialog without scrolling its contents. */
+  floating?: boolean;
   /**
    * The value wraps onto more lines and the field grows with it, for values
    * that identify something and must show whole, such as an edition (SLN-932)
@@ -67,6 +70,7 @@ export function Select({
   ariaLabel,
   ariaDescribedby,
   compact = false,
+  floating = false,
   wrap = false,
 }: SelectProps) {
   // The label names the field through its id, so a field always has one
@@ -119,14 +123,24 @@ export function Select({
     return () => lease.release();
   }, [isOpen, closeList]);
 
-  // Scroll active item into view
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const panel = listRef.current?.parentElement;
+    if (floating && isOpen && triggerRef.current && panel)
+      return floatChoices(triggerRef.current, panel, "start");
+  }, [floating, isOpen]);
+
+  // Keep keyboard navigation inside the list, including the initial selection.
+  useLayoutEffect(() => {
     if (!isOpen || focusIndex < 0 || !listRef.current) return;
     const items = listRef.current.children;
-    if (items[focusIndex]) {
-      (items[focusIndex] as HTMLElement).scrollIntoView({ block: "nearest" });
+    const item = items[focusIndex];
+    if (!item) return;
+    if (!floating) {
+      item.scrollIntoView({ block: "nearest" });
+      return;
     }
-  }, [focusIndex, isOpen]);
+    revealChoice(listRef.current, item);
+  }, [focusIndex, isOpen, floating]);
 
   const emitChange = useCallback(
     (newValue: string) => {
@@ -143,10 +157,7 @@ export function Select({
   function handleSelect(optionValue: string) {
     if (allOptions.find((o) => o.value === optionValue)?.disabled) return;
     emitChange(optionValue);
-    setIsOpen(false);
-    setActiveHint(null);
-    setFocusIndex(-1);
-    containerRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+    closeList();
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -222,6 +233,8 @@ export function Select({
           aria-describedby={ariaDescribedby}
           aria-expanded={isOpen}
           aria-haspopup="listbox"
+          aria-controls={isOpen ? `${id}-options` : undefined}
+          aria-activedescendant={isOpen && allOptions[focusIndex] ? `${id}-option-${focusIndex}` : undefined}
           disabled={disabled}
           onClick={() => {
             if (!disabled) {
@@ -264,9 +277,13 @@ export function Select({
         {/* Dropdown */}
         {isOpen && (
           // The glass never scrolls: its list does, inside it
-          <div className={`glass absolute z-50 mt-1 overflow-hidden ${compact ? "min-w-full w-max" : "w-full"}`}>
+          <div
+            popover={floating ? "manual" : undefined}
+            className={floating ? "glass choice-panel" : `glass absolute z-50 mt-1 overflow-hidden ${compact ? "min-w-full w-max" : "w-full"}`}
+          >
             <div
               ref={listRef}
+              id={`${id}-options`}
               role="listbox"
               // Named as its field is: by its own name, else by the label
               // that names the field (its own, or a setting row's, which
@@ -281,6 +298,7 @@ export function Select({
                 return (
                   <div
                     key={opt.value}
+                    id={`${id}-option-${idx}`}
                     role="option"
                     aria-selected={isSelected}
                     aria-disabled={opt.disabled || undefined}

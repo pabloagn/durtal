@@ -31,6 +31,19 @@ export function authorSearchCondition(
   return textSearchCondition(haystack, query, options);
 }
 
+/** The People directory and global search also accept a complete alternate name. */
+export function personSearchCondition(
+  query: string,
+  person = { id: sql`${authors.id}`, names: haystack },
+): SQL | undefined {
+  const match = textSearchCondition(person.names, query);
+  const alias = textSearchCondition(sql`pa.search_text`, query);
+  if (!match || !alias) return undefined;
+  return sql`(${match} or exists (
+    select 1 from person_aliases pa where pa.person_id = ${person.id} and ${alias}
+  ))`;
+}
+
 /** Relevance score for ordering author search results (higher is better). */
 export function authorSearchRank(query: string): SQL {
   return textSearchRank(haystack, sql`${authors.name}`, query);

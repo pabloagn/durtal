@@ -1,6 +1,11 @@
 import type { WatchLog } from "./progress";
+import type { MediaCrop } from "@/lib/utils/media-style";
 
-export interface ShowCredit {
+export interface PersonPortrait {
+  portrait?: string | null;
+  portraitCrop?: MediaCrop | null;
+}
+export interface ShowCredit extends PersonPortrait {
   id: number; // TMDB person ID
   name: string;
   photo: string | null;
@@ -10,7 +15,7 @@ export interface ShowCredit {
   count?: number;
   href?: string; // canonical Durtal person when saved
 }
-export interface Hit {
+export interface Hit extends PersonPortrait {
   id: number;
   title: string;
   year: number | null;
@@ -18,7 +23,12 @@ export interface Hit {
   backdrop?: string | null;
   overview?: string;
   score?: number | null;
+  votes?: number;
+  popularity?: number;
+  firstAir?: string;
+  originalLanguage?: string;
   job?: string;
+  knownFor?: string;
   media?: "tv" | "movie" | "person";
 }
 export interface ShowSearch {
@@ -48,6 +58,10 @@ export interface ShowSeason {
   overview: string;
 }
 export interface ShowData extends Hit {
+  productionCompanies?: string[];
+  tagline?: string;
+  streaming?: Record<string, string[]>;
+  seriesType?: string;
   originalTitle: string;
   overview: string;
   backdrop: string | null;
@@ -72,8 +86,24 @@ export interface ShowData extends Hit {
   imdb?: string | null;
   extra?: Record<string, unknown>;
 }
+export interface SavedPerson extends PersonPortrait {
+  id: string;
+  href: string;
+  name: string;
+  photo: string | null;
+  background: string | null;
+  backgroundCrop?: MediaCrop | null;
+}
 export interface PersonData {
   href?: string;
+  durtal?: SavedPerson;
+  unavailable?: boolean;
+  portraits?: { path: string; width?: number; height?: number }[];
+  aliases?: string[];
+  department?: string;
+  birthplace?: string;
+  deathday?: string | null;
+  imdb?: string;
   id: number;
   name: string;
   photo: string | null;

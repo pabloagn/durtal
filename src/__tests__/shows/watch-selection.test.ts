@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { watchSelection, type Range } from "@/components/shows/watch-selection";
+import { watchRanges, watchSelection, type Range } from "@/components/shows/watch-selection";
 import type { ShowEpisode } from "@/lib/shows/types";
 
 const today = "2026-12-30";
@@ -45,6 +45,10 @@ function select(
 }
 
 describe("Mark episodes watched", () => {
+  it("never offers an empty episode boundary or entire show when only specials remain", () => {
+    expect(watchRanges([]).map((r) => r.value)).toEqual(["season", "pick"]);
+    expect(watchRanges([episode("a", 1, 1)]).map((r) => r.value)).toEqual(["season", "through", "all", "pick"]);
+  });
   it("skips repeats, unknown dates, future episodes and specials by default", () => {
     expect(select("all")).toEqual(["a", "next", "late"]);
   });

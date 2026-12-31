@@ -3,6 +3,7 @@ import { serverEnv } from "@/lib/env";
 import { ExternalFetchError } from "@/lib/api/external-fetch";
 import { LookupSessionCache } from "@/lib/reader/lookup/session-cache";
 import { imagePath } from "./image";
+import { cleanText } from "@/lib/utils/clean-text";
 import { tvMetadata, type TmdbClient, type TmdbRecord } from "./tmdb";
 import type {
   ShowCredit,
@@ -63,7 +64,11 @@ function tvHit(t: TmdbRecord<"search">[number]): Hit {
     poster: imagePath(t.poster_path),
     backdrop: imagePath(t.backdrop_path),
     overview: t.overview ?? "",
-    score: t.vote_average || null,
+    score: t.vote_count === 0 ? null : t.vote_average || null,
+    votes: t.vote_count ?? undefined,
+    popularity: t.popularity ?? undefined,
+    firstAir: t.first_air_date ?? undefined,
+    originalLanguage: t.original_language || undefined,
     media: "tv",
   };
 }
@@ -75,20 +80,27 @@ function creditHit(work: Work): Hit {
       work.media_type === "movie" ? work.release_date : work.first_air_date,
     ),
     poster: imagePath(work.poster_path),
+    backdrop: imagePath(work.backdrop_path),
     score: work.vote_average || null,
     media: work.media_type,
   };
 }
-export async function searchShows(text: string, page = 1): Promise<ShowSearch> {
+export async function searchShows(
+  text: string,
+  page = 1,
+  feed: "trending" | "top_rated" | "popular" = "trending",
+): Promise<ShowSearch> {
   const source = client();
   const query = text.trim().replace(/\s+/g, " ");
   // Cache successful categories separately. Retrying a partial search only
   // requests the missing category, never replacing a result with an error.
-  const key = JSON.stringify([query.toLowerCase(), page]);
+  const key = JSON.stringify([query.toLowerCase(), page, query ? null : feed]);
   const titles = searchCache("shows:" + key, async () => {
     const result = query
       ? await source.searchShows(query, page)
-      : await source.trending(page);
+      : feed === "trending"
+        ? await source.trending(page)
+        : await source.ranked(feed, page);
     return { hits: result.results.map(tvHit), pages: result.total_pages ?? 1 };
   });
   const names = query
@@ -101,6 +113,7 @@ export async function searchShows(text: string, page = 1): Promise<ShowSearch> {
             poster: imagePath(p.profile_path),
             year: null,
             job: p.known_for_department ?? undefined,
+            knownFor: p.known_for?.map((work) => (work.name || work.title)?.trim()).find(Boolean),
             media: "person" as const,
           })),
           pages: result.total_pages ?? 1,
@@ -140,10 +153,32 @@ export async function fetchPerson(id: number): Promise<PersonData> {
       credit.roles.add(work.job || work.character || "Actor");
       credits.set(key, credit);
     }
+    const portraits = new Map<string, NonNullable<PersonData["portraits"]>[number]>();
+    for (const image of p.images?.profiles ?? []) {
+      const path = imagePath(image.file_path);
+      if (path && !portraits.has(path)) {
+        portraits.set(path, {
+          path,
+          width: image.width ?? undefined,
+          height: image.height ?? undefined,
+        });
+      }
+    }
+    const photo = imagePath(p.profile_path);
+    if (photo && !portraits.has(photo)) portraits.set(photo, { path: photo });
+    const imdb = p.external_ids?.imdb_id;
     return {
       id,
       name: p.name,
-      photo: imagePath(p.profile_path),
+      photo,
+      portraits: [...portraits.values()].sort((a, b) => (b.width ?? 0) - (a.width ?? 0)),
+      aliases: [...new Set((p.also_known_as ?? [])
+        .map((name) => cleanText(name).trim())
+        .filter((name) => name && name !== p.name && name.length <= 300))].slice(0, 50),
+      department: p.known_for_department?.trim() || undefined,
+      birthplace: p.place_of_birth?.trim() || undefined,
+      deathday: p.deathday ?? null,
+      imdb: imdb && /^nm\d+$/.test(imdb) ? "https://www.imdb.com/name/" + imdb + "/" : undefined,
       biography: p.biography ?? "",
       birthday: p.birthday ?? null,
       credits: Array.from(credits.values(), ({ hit, roles }) => ({
@@ -411,6 +446,9 @@ async function collect(
     const imdb = info.external_ids?.imdb_id;
     return {
       ...tvHit(info),
+      seriesType: info.type || undefined,
+      tagline: info.tagline?.trim() || undefined,
+      productionCompanies: [...new Set(info.production_companies.map((c) => c.name.trim()).filter(Boolean))],
       originalTitle: info.original_name || info.name,
       overview: info.overview ?? "",
       backdrop: imagePath(info.backdrop_path),

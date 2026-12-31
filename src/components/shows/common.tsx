@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { code } from "@/lib/shows/episode-code";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, Check, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,28 +19,31 @@ import {
 } from "@/components/shared/filter-dropdown";
 import { Monogram } from "@/components/shared/no-photo";
 import { formatMarkDate } from "@/components/books/mark-toggle";
-import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
+import { Poster } from "./poster";
 import { showImage } from "@/lib/shows/image";
-import { artworkStyle } from "@/lib/shows/artwork";
-import type { Hit, Show, ShowEpisode } from "@/lib/shows/types";
+export { Poster } from "./poster";
+import type { Hit, PersonPortrait, Show, ShowEpisode } from "@/lib/shows/types";
+import { mediaImageStyle } from "@/lib/utils/media-style";
+import { usePortrait } from "./portrait-provider";
 import type { ShowFilters } from "@/lib/shows/library-filters";
 import { useShows } from "./provider";
 
 export { statusLabels as labels } from "@/lib/shows/library-filters";
 export const showHref = (hit: Pick<Hit, "id">) => "/shows/tmdb-" + hit.id;
-export function code(e: ShowEpisode) {
-  return (
-    (e.season === 0
-      ? "Special "
-      : "S" + String(e.season).padStart(2, "0") + " · E") +
-    String(e.number).padStart(2, "0")
-  );
-}
+export { code } from "@/lib/shows/episode-code";
 export const displayDate = (date: string | null) =>
   date ? formatMarkDate(date) : "Date unknown";
 export { currentEvents } from "@/lib/shows/progress";
 export function titleFor(e: ShowEpisode, hide: boolean) {
   return hide ? (e.season === 0 ? "Special " : "Episode ") + e.number : e.title;
+}
+
+export function ShowFiltersButton(props: ComponentProps<typeof FilterDropdown>) {
+  return (
+    <div className="min-w-0">
+      <FilterDropdown floating {...props} />
+    </div>
+  );
 }
 
 // Use the same checkbox panel and removable chips in all three views.
@@ -51,6 +55,7 @@ export function ShowFilterBar({
   onChange,
   children,
   sections,
+  display,
 }: {
   label: string;
   groups: FilterGroup[];
@@ -58,17 +63,22 @@ export function ShowFilterBar({
   onChange: (next: ShowFilters) => void;
   children: ReactNode;
   sections?: string[];
+  display?: ReactNode;
 }) {
-  const chips = groups.flatMap(({ key, label, options }) =>
-    options
-      .filter((option) => filters[key]?.includes(option.value))
+  const chips = groups.flatMap((group) => {
+    // Read lazy people options only when there is a person chip to paint.
+    const { key, label } = group;
+    if (!filters[key]?.length) return [];
+    const selected = new Set(filters[key]);
+    return group.options
+      .filter((option) => selected.has(option.value))
       .map(({ value, label: name }) => ({
         key,
         group: label,
         value,
         label: name,
-      })),
-  );
+      }));
+  });
   const change = (key: string, values: string[]) =>
     onChange({ ...filters, [key]: values });
   const clear = () => onChange({});
@@ -81,20 +91,22 @@ export function ShowFilterBar({
         className={
           "grid items-center gap-2 @min-[34rem]:gap-3 " +
           (sections
-            ? "grid-cols-2 @min-[34rem]:grid-cols-[minmax(0,1fr)_9rem_7rem]"
-            : "grid-cols-[minmax(0,1fr)_7rem]")
+            ? "grid-cols-[minmax(0,1fr)_auto_6.5rem] @min-[36rem]:grid-cols-[minmax(0,1fr)_11rem_auto_7rem]"
+            : "grid-cols-[minmax(0,1fr)_7rem]") +
+          (display
+            ? " @min-[52rem]:grid-cols-[minmax(0,1fr)_11rem_auto_7rem_auto]"
+            : "")
         }
       >
         {children}
-        <div className="min-w-0 [&_[data-list-focus=filters]]:w-full [&_[data-list-focus=filters]]:justify-center pointer-coarse:[&_[data-list-focus=filters]]:text-sm [&_.glass]:w-[26rem] [&_.glass_label]:[overflow-wrap:anywhere] [&_.glass>div.max-h-96]:max-h-[min(24rem,55dvh)]">
-          <FilterDropdown
-            groups={groups}
-            sections={sections}
-            activeFilters={filters}
-            onFilterChange={change}
-            onClearAll={clear}
-          />
-        </div>
+        <ShowFiltersButton
+          groups={groups}
+          sections={sections}
+          activeFilters={filters}
+          onFilterChange={change}
+          onClearAll={clear}
+        />
+        {display}
       </div>
       <ActiveFilters
         chips={chips}
@@ -130,6 +142,7 @@ export function EpisodeListItem({
   return (
     <li className="first:rounded-t-sm last:rounded-b-sm">
       <Link
+        prefetch={false}
         href={
           showHref(show) +
           "?episode=" +
@@ -147,48 +160,8 @@ export function EpisodeListItem({
   );
 }
 
-// The URL identifies the result, so a late response cannot replace a newer query.
-export function useLookup<T>(url: string | null, delay = 0) {
-  const [reply, setReply] = useState<{
-    url: string;
-    data?: T;
-    error?: string;
-  }>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!url) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await fetch(url, { signal: controller.signal });
-        const data = await response.json();
-        if (controller.signal.aborted) return;
-        if (!response.ok)
-          setReply({ url, error: data.error || "Could not reach TMDB." });
-        else setReply({ url, data });
-      } catch {
-        if (!controller.signal.aborted)
-          setReply({
-            url,
-            error: "TMDB is unavailable. Your saved shows are still here.",
-          });
-      }
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [url, delay, attempt]);
-  const current = reply?.url === url ? reply : undefined;
-  return {
-    data: current?.data,
-    error: current?.error,
-    retry: () => {
-      setReply(undefined);
-      setAttempt((a) => a + 1);
-    },
-  };
-}
+export { useLookup } from "@/hooks/use-show-lookup";
+
 type LoadingView =
   | "library"
   | "watchlist"
@@ -245,58 +218,49 @@ export function LoadError({
     />
   );
 }
-export function Poster({
-  hit,
-  eager = false,
-}: {
-  hit: Hit & Pick<Show, "posterFrame">;
-  eager?: boolean;
-}) {
-  const fallback = (
-    <span className={"absolute inset-0 " + COVER_BLANK}>
-      <CoverLetter title={hit.title} />
-    </span>
+export interface PortraitProps extends PersonPortrait {
+  name: string;
+  photo: string | null;
+  personId?: number;
+  compact?: boolean;
+}
+
+export function Portrait({
+  name,
+  photo,
+  personId,
+  compact,
+  ...art
+}: PortraitProps) {
+  const { portrait, portraitCrop } = usePortrait(personId) ?? art;
+  const src = showImage(photo, compact ? "small" : "portrait");
+  const image = {
+    alt: "",
+    className: "protected-image absolute inset-0 h-full w-full object-cover",
+    loading: "lazy",
+    decoding: "async",
+  } as const;
+  const initials = <Monogram name={name} />;
+  const fallback = src ? (
+    <FadeImage key={src} {...image} src={src} fallback={initials} />
+  ) : (
+    initials
   );
-  const src = showImage(hit.poster, "poster");
   return (
-    <div className="card-cover @container/cover">
-      {src ? (
+    <div
+      data-show-portrait=""
+      className="relative block aspect-[2/3] overflow-hidden rounded-sm bg-bg-tertiary grayscale"
+    >
+      {portrait ? (
         <FadeImage
-          key={src}
-          src={src}
-          alt=""
-          className="protected-image absolute inset-0 h-full w-full object-cover"
-          style={artworkStyle("poster", hit.posterFrame)}
-          loading={eager ? "eager" : "lazy"}
-          decoding="async"
+          key={portrait}
+          {...image}
+          src={portrait}
+          style={mediaImageStyle(portraitCrop)}
           fallback={fallback}
         />
       ) : (
         fallback
-      )}
-    </div>
-  );
-}
-export function Portrait({
-  name,
-  photo,
-}: {
-  name: string;
-  photo: string | null;
-}) {
-  const src = showImage(photo, "small");
-  return (
-    <div className="relative block aspect-[2/3] overflow-hidden rounded-sm bg-bg-tertiary grayscale">
-      {src ? (
-        <FadeImage
-          src={src}
-          alt=""
-          className="protected-image h-full w-full object-cover"
-          fallback={<Monogram name={name} />}
-          loading="lazy"
-        />
-      ) : (
-        <Monogram name={name} />
       )}
     </div>
   );
@@ -463,6 +427,7 @@ export function ShowRegion({
   const names = new Intl.DisplayNames(["en"], { type: "region" });
   return (
     <Select
+      floating
       label={label}
       ariaLabel={label ? undefined : "Streaming region"}
       options={[...regions]

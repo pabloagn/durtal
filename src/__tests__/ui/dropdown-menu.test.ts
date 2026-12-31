@@ -75,6 +75,19 @@ function Menu({ run }: { run: () => void }) {
 }
 
 describe("shared dropdown keyboard and focus", () => {
+  it("reopens on the first click when WebKit blurs the focused trigger before clicking", async () => {
+    act(() => root.render(h(Menu, { run: () => {} })));
+    act(() => trigger().click());
+    await settle();
+    key(items()[0], "Escape");
+    expect(document.activeElement).toBe(trigger());
+    act(() => trigger().blur());
+    act(() => trigger().click());
+    await settle();
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(items()[0]);
+  });
+
   it("includes unavailable actions in arrow navigation and returns focus on Escape", async () => {
     const run = vi.fn();
     act(() => root.render(h(Menu, { run })));

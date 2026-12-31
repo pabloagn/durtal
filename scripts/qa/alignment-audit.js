@@ -318,5 +318,19 @@
       });
   }
 
+  // Check the whole hover target, including the transparent area beside
+  // the ticks. Overlay scrollbars can occupy the last 16px of clientWidth.
+  const rail = document.querySelector("[data-section-rail]");
+  const index = document.querySelector("[data-dashboard-index]");
+  if (rail && index && visible(rail) && visible(index)) {
+    const box = rail.getBoundingClientRect();
+    const edge = document.documentElement.clientWidth - box.right;
+    const gap = box.left - index.getBoundingClientRect().right;
+    for (const [where, space] of [["scrollbar", edge - 16], ["content", gap]]) {
+      checked++;
+      if (space < 4 - TOLERANCE)
+        issues.push({ where: `section rail to ${where}`, off: space - 4, text: "Section rail clearance" });
+    }
+  }
   return { page: location.pathname, checked, issues };
 })();

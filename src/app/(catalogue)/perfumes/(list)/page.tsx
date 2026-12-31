@@ -23,11 +23,12 @@ export default async function PerfumesPage({
   searchParams: Promise<ListSearchParams>;
 }) {
   // Whether any perfume exists, read beside the address
-  const any = getPerfumeCount();
+  const count = getPerfumeCount();
   const params = await searchParams;
   const tabs = <DomainSwitch current="perfume" searchParams={params} />;
   // With none, no toolbar over nothing: one empty state with one Add (SLN-842)
-  if (!(await any)) {
+  const all = await count;
+  if (!all) {
     return (
       <EmptyIndex
         title="Perfumes"
@@ -56,7 +57,7 @@ export default async function PerfumesPage({
           </div>
         }
       >
-        <PerfumeResults params={params} />
+        <PerfumeResults params={params} all={all} />
       </Suspense>
     </>
   );

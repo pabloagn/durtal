@@ -14,6 +14,9 @@ let waiting: Waiting[] = [];
 /** The most reads one request carries before the wave is split */
 const PER_REQUEST = 8;
 
+/** Adapter for read helpers that accept an executor and decode the returned rows. */
+export const batchedReads = { execute: (query: SQL) => batchedRows(query) };
+
 /**
  * A read query's rows, sent together with the reads started alongside it.
  *

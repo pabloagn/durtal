@@ -40,7 +40,7 @@ export const MobileNavBar = forwardRef<
             <Menu className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </CapAligned>
-        <Link href="/" className="px-1 text-fg-primary touch-hit">
+        <Link prefetch={false} href="/" className="px-1 text-fg-primary touch-hit">
           Durtal
         </Link>
         <div className="ml-auto flex gap-2">

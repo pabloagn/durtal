@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock("@/lib/shows/people", () => ({
-  getPersonHref: vi.fn(async () => "/people/a-person"),
+  getShowPerson: vi.fn(async () => ({
+    id: "saved-person", name: "My person", href: "/people/a-person",
+    photo: "/saved.jpg", portrait: "/api/s3/read?key=mine.webp",
+  })),
+  withPeople: vi.fn(async (items: unknown[]) => items),
+  saveShowPerson: vi.fn(async () => ({ id: "saved-person", href: "/people/a-person" })),
 }));
 import { GET as discover } from "@/app/api/shows/search/route";
 import { GET as preview } from "@/app/api/shows/preview/[id]/route";
-import { GET as creditList } from "@/app/api/shows/person/[id]/route";
+import { GET as creditList, POST as savePerson } from "@/app/api/shows/person/[id]/route";
+import { saveShowPerson } from "@/lib/shows/people";
 import { fetchShow } from "@/lib/shows/provider";
 import { showImage } from "@/lib/shows/image";
 import type { ShowData } from "@/lib/shows/types";
@@ -19,6 +26,11 @@ const show = {
   id: 121,
   name: "A Series",
   first_air_date: "2023-11-10",
+  vote_average: 8.861,
+  vote_count: 2000,
+  popularity: 51.6,
+  original_language: "nl",
+  type: "Miniseries",
   created_by: [person],
   poster_path: "/default.jpg",
   backdrop_path: "/default-wide.jpg",
@@ -117,7 +129,7 @@ it("searches titles and people together, pages results and coalesces simultaneou
     return json(
       url.pathname.endsWith("tv")
         ? { results: [show], total_pages: 4 }
-        : { results: [person], total_pages: 9 },
+        : { results: [{ ...person, known_for: [{ name: "An example", overview: "Not for the card" }] }], total_pages: 9 },
     );
   });
   vi.stubGlobal("fetch", fetch);
@@ -129,7 +141,7 @@ it("searches titles and people together, pages results and coalesces simultaneou
   expect(data).toEqual(await b.json());
   expect(data).toMatchObject({
     shows: [{ title: "A Series", year: 2023 }],
-    people: [{ title: "A Person", poster: "/person.jpg" }],
+    people: [{ title: "A Person", poster: "/person.jpg", knownFor: "An example" }],
     page: 2,
     pages: 9,
   });
@@ -177,6 +189,14 @@ it("indexes exact cast, crew and guest episodes, limits the response to public m
   expect(res.status).toBe(200);
   const data: ShowData = await res.json();
   expect(data.extra).toBeUndefined();
+  expect(data).toMatchObject({
+    score: 8.861,
+    votes: 2000,
+    popularity: 51.6,
+    firstAir: "2023-11-10",
+    originalLanguage: "nl",
+    seriesType: "Miniseries",
+  });
   expect(JSON.stringify(data)).not.toContain("test-token");
   expect(JSON.stringify(data)).not.toContain("not for preview");
   expect(data.providers).toEqual({
@@ -299,9 +319,19 @@ it("links a credited person to their shared identity and retains distinct roles 
   const fetch = vi.fn(async () =>
     json({
       ...person,
+      place_of_birth: "Amsterdam",
+      also_known_as: ["A Person", " A. P. ", "A. P.", " "],
+      known_for_department: "Acting",
+      external_ids: { imdb_id: "nm111", secret: "hidden" },
+      images: { profiles: [
+        { file_path: "/person.jpg", width: 460, height: 690 },
+        { file_path: "/large.jpg", width: 1024, height: 1536 },
+        { file_path: "/large.jpg" },
+        { file_path: "https://untrusted.example/portrait.jpg" },
+      ] },
       combined_credits: {
         cast: [
-          { id: 30, media_type: "tv", name: "Series", character: "The Guest" },
+          { id: 30, media_type: "tv", name: "Series", character: "The Guest", backdrop_path: "/series.jpg" },
         ],
         crew: [
           { id: 30, media_type: "movie", title: "A Film", job: "Director" },
@@ -313,10 +343,55 @@ it("links a credited person to their shared identity and retains distinct roles 
   vi.stubGlobal("fetch", fetch);
   const details = await (await creditList(get(), params(575))).json();
   expect(details.href).toBe("/people/a-person");
+  expect(details).toMatchObject({
+    durtal: { name: "My person", portrait: "/api/s3/read?key=mine.webp" },
+    portraits: [
+      { path: "/large.jpg", width: 1024, height: 1536 },
+      { path: "/person.jpg", width: 460, height: 690 },
+    ],
+    birthplace: "Amsterdam",
+    aliases: ["A. P."],
+    imdb: "https://www.imdb.com/name/nm111/",
+    department: "Acting",
+  });
+  expect(JSON.stringify(details)).not.toMatch(/untrusted|hidden/);
   expect(details.credits).toEqual([
     expect.objectContaining({ media: "movie", job: "Director" }),
-    expect.objectContaining({ media: "tv", job: "The Guest · Writer" }),
+    expect.objectContaining({ media: "tv", job: "The Guest · Writer", backdrop: "/series.jpg" }),
   ]);
+});
+it("keeps saved artwork available during provider outages and refreshes edits with no provider request", async () => {
+  const fetch = vi.fn(async () => new Response("", { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  const details = await (await creditList(get(), params(576))).json();
+  expect(details).toMatchObject({
+    unavailable: true, credits: [], name: "My person", photo: "/saved.jpg",
+    durtal: { portrait: "/api/s3/read?key=mine.webp" },
+  });
+  const art = await creditList(get("person/576?art=1"), params(576));
+  expect(art.headers.get("cache-control")).toContain("no-store");
+  expect(await art.json()).toEqual({ durtal: details.durtal });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("only saves an explicit same-origin request using the verified identity", async () => {
+  const fetch = vi.fn(async () => json({ ...person, id: 577, combined_credits: { cast: [] } }));
+  vi.stubGlobal("fetch", fetch);
+  const submit = (action: object, site = "same-origin") =>
+    savePerson(new Request(get("person/577"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": site },
+      body: JSON.stringify(action),
+    }), params(577));
+  expect((await submit({ action: "save" }, "cross-site")).status).toBe(403);
+  expect((await submit({ action: "save", name: "Spoof" })).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+  await creditList(get(), params(577));
+  expect(saveShowPerson).not.toHaveBeenCalled();
+  expect((await submit({ action: "save" })).status).toBe(200);
+  expect(saveShowPerson).toHaveBeenCalledWith(expect.objectContaining({
+    id: 577, name: person.name, photo: person.profile_path,
+  }));
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("never exposes upstream diagnostics or secrets and allows recovery after a rate limit", async () => {
   const fetch = vi
@@ -426,4 +501,32 @@ it("keeps an episode with missing metadata, without making up air dates or accep
     { id: "339", title: "Episode 2", airDate: null },
   ]);
   await expect(fetchShow(712)).rejects.toThrow("Unexpected TMDB response");
+});
+
+it("pages separate ranked feeds and never substitutes a feed for a title search", async () => {
+  const fetch = vi.fn(async (url: URL) => {
+    expect(url.searchParams.get("page")).toBe("3");
+    return json({
+      results: [url.pathname.endsWith("/person") ? person : show],
+      total_pages: 42,
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  for (const feed of ["popular", "top_rated", "popular"]) {
+    const r = await discover(get("search?page=3&feed=" + feed));
+    expect(await r.json()).toMatchObject({
+      pages: 42,
+      page: 3,
+      shows: [{ score: 8.861, votes: 2000, popularity: 51.6 }],
+      people: [],
+    });
+  }
+  expect((await discover(get("search?page=3&feed=invalid"))).status).toBe(400);
+  await discover(get("search?page=3&feed=popular&q=search"));
+  expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual([
+    "/3/tv/popular",
+    "/3/tv/top_rated",
+    "/3/search/tv",
+    "/3/search/person",
+  ]);
 });

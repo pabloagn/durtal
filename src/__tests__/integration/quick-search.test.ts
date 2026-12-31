@@ -61,6 +61,36 @@ describe.skipIf(!url)("command palette search pictures", () => {
     return row;
   }
 
+  it("finds an explicitly saved TMDB person by alias without a show or a slug", async () => {
+    const c = client!;
+    const saved = await author("Alex Morgan");
+    await c`update authors set slug=null where id=${saved.id}`;
+    await c`update person_domains set kind='show' where person_id=${saved.id}`;
+    await c`insert into show_people(tmdb_id,person_id) values (51,${saved.id})`;
+    await c`insert into person_aliases(person_id,name) values (${saved.id},'Étoile')`;
+    // A provider link alone can be left behind by a removed show.
+    expect((await quickSearch("etoile")).people).toEqual([]);
+    await c`insert into catalogue_identifiers(entity_kind,provider,external_id,person_id)
+      values ('person','tmdb','51',${saved.id})`;
+    expect((await quickSearch("etoile")).people).toEqual([
+      expect.objectContaining({ id: saved.id, name: "Alex Morgan", href: `/people/${saved.id}`, roles: "" }),
+    ]);
+  });
+
+  it("orders a credited namesake first and includes film crew beyond directors and cast", async () => {
+    const c = client!;
+    const [other, crew] = await c`insert into authors(id,name,slug) values
+      ('00000000-0000-4000-8000-000000000001','Alex Refn','alex-refn'),
+      ('00000000-0000-4000-8000-000000000002','Alex Refn','alex-refn-film') returning id`;
+    await c`update person_domains set kind='film' where person_id=${crew.id}`;
+    const [film] = await c`insert into works(title,slug,kind,original_language) values ('A movie','a-movie','film',null) returning id`;
+    await c`insert into work_credits(work_id,person_id,role_id) values (${film.id},${crew.id},'film.composer')`;
+    expect((await quickSearch("refn")).people).toEqual([
+      expect.objectContaining({ id: crew.id, roles: "Composer" }),
+      expect.objectContaining({ id: other.id, roles: "" }),
+    ]);
+  });
+
   it("finds saved shows by cast and keeps creator, poster and personal identity visible", async () => {
     const c = client!;
     const [tv] = await c`insert into works(title, slug, kind, original_language, original_year, original_title)

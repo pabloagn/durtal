@@ -27,7 +27,7 @@ import {
 } from "../ebooks/publication-fixture";
 import { parseEbookLibraryParams } from "@/lib/ebooks/library-params";
 import { setPreferredFile } from "@/lib/ebooks/preferred-file";
-import { getLinkedBook } from "@/lib/ebooks/linked-book";
+import { getLinkedBook, getLinkedBookForEbook } from "@/lib/ebooks/linked-book";
 import { getEbookReach } from "@/lib/ebooks/highlights";
 import {
   ebookLibraryPageQuery,
@@ -188,6 +188,10 @@ describe.skipIf(!url)(
       const [copy] = await client!`insert into instances(edition_id, location_id, format) values (${edition.id}, ${shelf.id}, 'epub') returning id`;
       await client!`insert into ebooks(title, authors, author_sort, language, match_state, instance_id, import_source, search_text)
         values ('The Distant Orchard', array['Fixture'], 'Fixture', 'en', 'linked', ${copy.id}, 'folder', 'the distant orchard fixture')`;
+      const [linkedEbook] = await client!`select id from ebooks where title = 'The Distant Orchard'`;
+      const linked = await getLinkedBookForEbook(linkedEbook.id, database!);
+      expect(linked).not.toBeNull();
+      expect(linked).toEqual(await getLinkedBook(copy.id, database!));
       // An author outside Latin meets the book's fold, not the e-book's (SLN-1234)
       const [russian] = await client!`insert into authors(name, slug) values ('Фёдор Достоевский', 'fyodor-dostoevsky') returning id`;
       await client!`insert into work_authors(work_id, author_id) values (${work.id}, ${russian.id})`;
@@ -197,6 +201,7 @@ describe.skipIf(!url)(
           q,
         ).toEqual(["The Distant Orchard"]);
       await client!`update ebooks set match_state = 'standalone', instance_id = null where title = 'The Distant Orchard'`;
+      expect(await getLinkedBookForEbook(linkedEbook.id, database!)).toBeNull();
       expect((await getEbooksPage(parseEbookLibraryParams({ q: "huysmans" }), database!)).length).toBe(0);
       await client!`delete from ebooks where title = 'The Distant Orchard'`;
       expect(

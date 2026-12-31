@@ -20,12 +20,17 @@ import {
 export const metadata = { title: "Films" };
 
 /** One page of the films the URL asks for: its search, filters, sort and page. */
-async function FilmResults({ params }: { params: ListSearchParams }) {
+function filmResults(params: ListSearchParams) {
   const query = filmQueryFromParams(params);
   const { page, perPage, offset } = parsePagination(params);
   // The count and the page in one round trip (SLN-790); a page past the end
   // comes back empty, and goes to the last page
-  const { total, films } = await getFilmPage({ ...query, limit: perPage, offset });
+  return { page, perPage, rows: getFilmPage({ ...query, limit: perPage, offset }) };
+}
+
+async function FilmResults({ params, result }: { params: ListSearchParams; result: ReturnType<typeof filmResults> }) {
+  const { page, perPage, rows } = result;
+  const { total, films } = await rows;
   if (total > 0 && page > lastPage(total, perPage))
     redirect(pageHref("/films", params, lastPage(total, perPage)));
   return (
@@ -47,9 +52,11 @@ export default async function FilmsPage({
 }: {
   searchParams: Promise<ListSearchParams>;
 }) {
-  // Whether any film exists, read beside the address
+  // Don't block the first page of cards on the empty-catalogue check.
   const any = getFilmCount();
   const params = await searchParams;
+  const result = filmResults(params);
+  void result.rows.catch(() => {});
   const tabs = <DomainSwitch current="film" searchParams={params} />;
   // With none, no toolbar over nothing: one empty state with one Add (SLN-842)
   if (!(await any)) {
@@ -81,7 +88,7 @@ export default async function FilmsPage({
           </div>
         }
       >
-        <FilmResults params={params} />
+        <FilmResults params={params} result={result} />
       </Suspense>
     </>
   );

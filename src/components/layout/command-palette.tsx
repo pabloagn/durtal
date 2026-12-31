@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useCallback, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useCallback, useRef, useState, useTransition } from "react";
 import { FadeImage } from "@/components/shared/fade-image";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
@@ -33,7 +33,7 @@ import { useShortcutActions } from "@/components/shortcuts/shortcuts-provider";
 import { quickSearch, getPaletteContinueReading, type QuickSearchRecord, type QuickSearchResult } from "@/lib/actions/quick-search";
 import { ADD, COPY_KEYS, GO_TO, SHORTCUTS, type Keys } from "@/lib/shortcuts/shortcuts";
 import { SECTION_ICONS } from "@/components/shortcuts/section-icons";
-import { filterBySearch, isSearchableQuery } from "@/lib/utils/search-text";
+import { filterBySearch, isSearchableQuery, searchScore } from "@/lib/utils/search-text";
 import { DOMAIN_SECTIONS, NAV_SECTIONS } from "@/lib/navigation";
 import { DOMAIN_ORDER, WORK_DOMAINS } from "@/lib/catalogue/domains";
 import { SETTINGS_SECTIONS } from "@/components/settings/sections";
@@ -280,6 +280,8 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
       return;
     }
     let stale = false;
+    // A previous name must not stay actionable while the new search runs.
+    setResults(NO_RESULTS);
     setSearching(true);
     const timer = setTimeout(async () => {
       try {
@@ -366,8 +368,14 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
     { value: "reading:suggest", label: "Suggest a book", icon: Sparkles, run: () => navigate("/reading/suggestions?pick=1") },
   ];
   const readingItems = trimmed ? filterBySearch(allReadingItems, trimmed, (i) => i.label) : allReadingItems;
+  // A credit can find many titles. Prefer a name match over those indirect
+  // hits, but keep a matching title and numeric reading shortcuts in place.
+  const peopleFirst = results.people.length > 0 &&
+    searchScore(trimmed, results.people[0].name) > 0 &&
+    !results.works.some((work) => searchScore(trimmed, work.title) > 0);
   const firstValue =
     (smartFirst && smartItems[0] && smartItems[0].value) ||
+    (peopleFirst && `person:${results.people[0].id}`) ||
     (results.works[0] && `work:${results.works[0].id}`) ||
     (ebookGroup.ebooks[0] && `ebook:${ebookGroup.ebooks[0].id}`) ||
     (ebookGroup.continueReading && "ebook:continue") ||
@@ -409,6 +417,52 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
   }, [open]);
 
   if (!open) return null;
+
+  // Only an explicit selection sends a name to the external catalogue.
+  const peopleSearch = trimmed && !searching && (
+    <>
+      <Command.Item
+        value="search:/people"
+        onSelect={() => navigate(`/people?q=${encodeURIComponent(trimmed)}`)}
+        className={ITEM_CLASS}
+      >
+        <RowIcon icon={SECTION_ICONS["/people"]} />
+        <span className={LABEL_CLASS}>Search people for &ldquo;{trimmed}&rdquo;</span>
+      </Command.Item>
+      {isSearchableQuery(trimmed) && trimmed.length <= 200 && (
+        <Command.Item
+          value="search:tmdb-people"
+          onSelect={() => navigate(`/shows?view=discover&q=${encodeURIComponent(trimmed)}`)}
+          className={ITEM_CLASS}
+        >
+          <RowIcon icon={SECTION_ICONS["/shows"]} />
+          <span className={LABEL_CLASS}>Find cast and crew on TMDB</span>
+        </Command.Item>
+      )}
+    </>
+  );
+
+  const peopleGroup = results.people.length > 0 && (
+    <Command.Group heading="People" className={GROUP_CLASS}>
+      {results.people.map((person) => (
+        <Command.Item
+          key={person.id}
+          value={`person:${person.id}`}
+          onSelect={() => navigate(person.href)}
+          className={ITEM_CLASS}
+        >
+          <ResultThumb src={person.photo} name={person.name} kind="author" />
+          <span className={LABEL_CLASS}>
+            {person.name}
+            {person.roles && (
+              <span className="block text-xs text-fg-secondary">{person.roles}</span>
+            )}
+          </span>
+        </Command.Item>
+      ))}
+      {peopleSearch}
+    </Command.Group>
+  );
 
   const smartGroup = smartItems.length > 0 && (
     <Command.Group heading="Log progress" className={GROUP_CLASS}>
@@ -469,7 +523,7 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
               ref={inputRef}
               value={query}
               onValueChange={setQuery}
-              placeholder={narrow ? "Search, or type a command…" : "Search the catalogue, or type a command…"}
+              placeholder={narrow ? "Search titles, people…" : "Search titles, people, or type a command…"}
               // A combobox takes no name from its placeholder
               aria-label="Search the catalogue, or type a command"
               className="h-11 w-full bg-transparent text-sm text-fg-primary outline-none placeholder:text-fg-muted"
@@ -489,6 +543,7 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
 
           <Command.List ref={listRef} className="max-h-96 overflow-y-auto p-2 pointer-coarse:max-h-[min(24rem,calc(100dvh-8rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
             {smartFirst && smartGroup}
+            {peopleFirst && peopleGroup}
 
             {RESULT_KINDS.map((kind) => {
               const works = results.works.filter((work) => work.kind === kind);
@@ -575,29 +630,7 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
               </Command.Group>
             )}
 
-            {results.people.length > 0 && (
-              <Command.Group heading="People" className={GROUP_CLASS}>
-                {results.people.map((person) => (
-                  <Command.Item
-                    key={person.id}
-                    value={`person:${person.id}`}
-                    onSelect={() => navigate(person.href)}
-                    className={ITEM_CLASS}
-                  >
-                    <ResultThumb src={person.photo} name={person.name} kind="author" />
-                    <span className={LABEL_CLASS}>
-                      {person.name}
-                      {person.roles && (
-                        <span className="text-fg-secondary max-sm:block">
-                          <span className="max-sm:hidden">{"\u00a0· "}</span>
-                          {person.roles}
-                        </span>
-                      )}
-                    </span>
-                  </Command.Item>
-                ))}
-              </Command.Group>
-            )}
+            {!peopleFirst && peopleGroup}
 
             {results.organizations.length > 0 && (
               <Command.Group heading="Organizations" className={GROUP_CLASS}>
@@ -695,20 +728,22 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
 
             {trimmed && !searching && (
               <Command.Group heading="Search" className={GROUP_CLASS}>
-                {DOMAIN_SECTIONS.map((domain) => (
-                  <Command.Item
-                    key={domain.href}
-                    value={`search:${domain.href}`}
-                    onSelect={() =>
-                      navigate(`${domain.href}?q=${encodeURIComponent(trimmed)}`)
-                    }
-                    className={ITEM_CLASS}
-                  >
-                    <RowIcon icon={Search} />
-                    <span className={LABEL_CLASS}>
-                      Search {domain.label.toLowerCase()} for &ldquo;{trimmed}&rdquo;
-                    </span>
-                  </Command.Item>
+                {DOMAIN_SECTIONS.map((domain, index) => (
+                  <Fragment key={domain.href}>
+                    <Command.Item
+                      value={`search:${domain.href}`}
+                      onSelect={() =>
+                        navigate(`${domain.href}?q=${encodeURIComponent(trimmed)}`)
+                      }
+                      className={ITEM_CLASS}
+                    >
+                      <RowIcon icon={Search} />
+                      <span className={LABEL_CLASS}>
+                        Search {domain.label.toLowerCase()} for &ldquo;{trimmed}&rdquo;
+                      </span>
+                    </Command.Item>
+                    {index === 0 && !peopleGroup && peopleSearch}
+                  </Fragment>
                 ))}
               </Command.Group>
             )}

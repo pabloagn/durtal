@@ -19,13 +19,13 @@ function rawRow() {
       manifest_key: file.manifestKey, content_type: "application/epub+zip", source_path: "/inbox/Nadja.epub" }] };
 }
 describe("bounded queue query composition", () => {
-  it("uses one counts query and one page of one section, independent of row count (SLN-684)", async () => {
+  it("reads counts and one page of one section in one query, independent of row count (SLN-684)", async () => {
     const counts = Object.fromEntries(REVIEW_SECTIONS.map(({ key }) => [key, key === "not_in_durtal" ? 60 : key === "duplicate" ? 3 : 0]));
-    const execute = vi.fn().mockResolvedValueOnce([counts]).mockResolvedValueOnce(Array.from({ length: 20 }, rawRow));
+    const execute = vi.fn().mockResolvedValueOnce([{ ...counts, section: "duplicate", page: 1, rows: Array.from({ length: 3 }, rawRow) }]);
     const queue = await loadReviewQueue({ execute } as unknown as Db, parseReviewParams({}));
-    expect(execute).toHaveBeenCalledTimes(2); expect(queue.sections.map((section) => section.key)).toEqual(["duplicate"]);
+    expect(execute).toHaveBeenCalledTimes(1); expect(queue.sections.map((section) => section.key)).toEqual(["duplicate"]);
     expect(queue.page).toBe(1);
-    const rowQuery = compile(execute.mock.calls[1][0]);
+    const rowQuery = compile(execute.mock.calls[0][0]);
     expect(rowQuery.sql).toContain("ebook_match_candidates");
     expect(rowQuery.sql).toContain("jsonb_agg"); expect(rowQuery.params).toContain(20);
   });
@@ -38,14 +38,14 @@ describe("bounded queue query composition", () => {
   });
   it("opens the named section at its page, and the last page for one past the end (SLN-684)", async () => {
     const counts = Object.fromEntries(REVIEW_SECTIONS.map(({ key }) => [key, key === "not_in_durtal" ? 60 : key === "duplicate" ? 3 : 0]));
-    const execute = vi.fn().mockResolvedValueOnce([counts]).mockResolvedValueOnce([rawRow()]);
+    const execute = vi.fn().mockResolvedValueOnce([{ ...counts, section: "not_in_durtal", page: 3, rows: [rawRow()] }]);
     const queue = await loadReviewQueue({ execute } as unknown as Db, parseReviewParams({ section: "not_in_durtal", page: "9" }));
     expect(queue.sections.map((section) => section.key)).toEqual(["not_in_durtal"]);
     expect(queue.page).toBe(3);
-    expect(compile(execute.mock.calls[1][0]).params).toContain(40);
+    expect(compile(execute.mock.calls[0][0]).params).toContain(9);
   });
   it("retains exact microseconds and strips private object keys/full digests from client files", async () => {
-    const execute = vi.fn().mockResolvedValueOnce([{ not_in_durtal: 1 }]).mockResolvedValueOnce([rawRow()]);
+    const execute = vi.fn().mockResolvedValueOnce([{ not_in_durtal: 1, section: "not_in_durtal", page: 1, rows: [rawRow()] }]);
     const queue = await loadReviewQueue({ execute } as unknown as Db, parseReviewParams({}));
     const row = queue.sections[0].rows[0];
     expect(row.stamp).toEqual(stamp); expect(row.files[0].availability).toBe("native");
@@ -55,7 +55,7 @@ describe("bounded queue query composition", () => {
   it("does not invent a guard for an invalid stored timestamp or capability for DRM", async () => {
     const raw = rawRow(); raw.updatedAt = "2026-10-10T10:00:00.001Z";
     raw.rawFiles[0].drm = "adobe-adept";
-    const execute = vi.fn().mockResolvedValueOnce([{ not_in_durtal: 1 }]).mockResolvedValueOnce([raw]);
+    const execute = vi.fn().mockResolvedValueOnce([{ not_in_durtal: 1, section: "not_in_durtal", page: 1, rows: [raw] }]);
     const queue = await loadReviewQueue({ execute } as unknown as Db, parseReviewParams({}));
     expect(queue.sections[0].rows[0].stamp).toBeNull();
     expect(queue.sections[0].rows[0].files[0].availability).toBe("blocked");
@@ -113,11 +113,11 @@ describe("bounded queue query composition", () => {
     await expect(loadReviewUnlinkTarget({ execute } as unknown as Db, ebookId)).rejects.toMatchObject({ code: "invalid_receipt" });
   });
   it("projects linked queue identity in the existing bounded row query without native after-state", async () => {
-    const execute = vi.fn().mockResolvedValueOnce([{ automatic: 1 }]).mockResolvedValueOnce([
+    const execute = vi.fn().mockResolvedValueOnce([{ automatic: 1, section: "automatic", page: 1, rows: [
       { ...rawRow(), state: "linked", nativeMatchingOperation: operation, matchMethod: "identifier" },
-    ]);
+    ] }]);
     const queue = await loadReviewQueue({ execute } as unknown as Db, parseReviewParams({}));
-    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(1);
     expect(queue.sections[0].rows[0].matching).toEqual({ operation, automatic: true });
     expect(JSON.stringify(queue.sections[0].rows[0])).not.toMatch(/nativeMatchingOperation|matchMethod|link_written|matchingLinkReceipt/);
   });

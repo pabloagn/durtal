@@ -4,6 +4,7 @@ import {
   providerResponse,
   tmdbId,
 } from "@/lib/shows/provider";
+import { withPeople } from "@/lib/shows/people";
 
 export async function GET(
   request: Request,
@@ -12,9 +13,14 @@ export async function GET(
   const id = tmdbId((await params).id);
   if (!id) return Response.json({ error: "Invalid show." }, { status: 400 });
   return providerResponse(async () => {
-    if (new URL(request.url).searchParams.get("summary") === "1")
-      return fetchShowSummary(id);
-    const show = await fetchShow(id);
-    return { ...show, extra: undefined };
+    const show =
+      new URL(request.url).searchParams.get("summary") === "1"
+        ? await fetchShowSummary(id)
+        : await fetchShow(id);
+    return {
+      ...show,
+      extra: undefined,
+      credits: await withPeople(show.credits),
+    };
   });
 }

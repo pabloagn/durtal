@@ -22,12 +22,13 @@ import { fingerprintSchema } from "@/lib/validations/records";
 import { compareWorks } from "@/lib/utils/title-order";
 import { authors, workAuthors, editionContributors, countries, comments, activityEvents, galleryLayouts, media, works } from "@/lib/db/schema";
 import { authorObjects, deleteUnusedObjects } from "@/lib/s3/cleanup";
-import { eq, and, asc, desc, inArray, count, sql, isNotNull, min, max } from "drizzle-orm";
+import { eq, and, asc, desc, inArray, count, sql, min, max } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { buildAuthorFilterConditions } from "@/lib/actions/utils/author-filters";
 import {
   authorNameEquals,
   authorSearchCondition,
+  personSearchCondition,
   authorSearchRank,
 } from "@/lib/actions/utils/author-search";
 import type { NationalityOption } from "@/lib/utils/nationality-param";
@@ -56,6 +57,8 @@ export async function getAuthors(opts?: {
   search?: string;
   /** Directory pages fetch the optional biography column only when it is shown. */
   includeBiography?: boolean;
+  /** Cards need one portrait. The authors API still returns every media row. */
+  activePosterOnly?: boolean;
   limit?: number;
   offset?: number;
   /** "relevance" orders by search match quality (needs `search`) */
@@ -79,15 +82,24 @@ export async function getAuthors(opts?: {
   // Relevance only makes sense with a search term; fall back to name order
   const sort = opts?.sort === "relevance" && !search?.trim() ? "name" : (opts?.sort ?? "name");
 
-  const filterConditions = await buildAuthorFilterConditions(filters);
-  if (filterConditions === null) return [];
+  const filterConditions = buildAuthorFilterConditions(filters);
 
   // People of every collection; the collection filter narrows them
   const conditions: SQL[] = [...filterConditions];
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const personMedia = {
+    ...(opts?.activePosterOnly ? {
+      where: and(eq(media.type, "poster"), eq(media.isActive, true)),
+      orderBy: [asc(media.sortOrder), desc(media.createdAt), asc(media.id)],
+      limit: 1,
+    } : {}),
+    columns: { s3Key: true, thumbnailS3Key: true, type: true, isActive: true, cropX: true, cropY: true, cropZoom: true, brightness: true, contrast: true },
+    extras: posterTone,
+  } as const;
 
   // Determine sort direction: use explicit order if provided, otherwise defaults
   const dirFn = order
@@ -170,10 +182,7 @@ export async function getAuthors(opts?: {
       with: {
         country: { columns: { name: true, alpha2: true } },
         workAuthors: { columns: { workId: true } },
-        media: {
-          columns: { s3Key: true, thumbnailS3Key: true, type: true, isActive: true, cropX: true, cropY: true, cropZoom: true, brightness: true, contrast: true },
-          extras: posterTone,
-        },
+        media: personMedia,
       },
     });
 
@@ -215,10 +224,7 @@ export async function getAuthors(opts?: {
       workAuthors: {
         columns: { workId: true },
       },
-      media: {
-        columns: { s3Key: true, thumbnailS3Key: true, type: true, isActive: true, cropX: true, cropY: true, cropZoom: true, brightness: true, contrast: true },
-        extras: posterTone,
-      },
+      media: personMedia,
     },
   });
 
@@ -269,6 +275,12 @@ export async function getAuthorCoverPreviews(
   return byAuthor;
 }
 
+/** A filtered directory can have no matches even if people exist. */
+export async function hasPeople() {
+  const [row] = await db.select({ id: authors.id }).from(authors).limit(1);
+  return !!row;
+}
+
 export async function getAuthorCount(opts?: {
   search?: string;
   filters?: {
@@ -287,12 +299,11 @@ export async function getAuthorCount(opts?: {
 }) {
   const { search, filters } = opts ?? {};
 
-  const filterConditions = await buildAuthorFilterConditions(filters);
-  if (filterConditions === null) return 0;
+  const filterConditions = buildAuthorFilterConditions(filters);
 
   // People of every collection; the collection filter narrows them
   const conditions: SQL[] = [...filterConditions];
-  const searchCondition = search ? authorSearchCondition(search) : undefined;
+  const searchCondition = search ? personSearchCondition(search) : undefined;
   if (searchCondition) conditions.push(searchCondition);
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -305,38 +316,47 @@ export async function getAuthorCount(opts?: {
 }
 
 /**
- * The roles of many people, in one grouped query (a card never asks for its
- * own): each person's roles with how many credits they hold in each.
+ * One scan of the page's credits for both the role badges and the work totals.
+ * All credits contribute to a role. A work counts once in its collection, even
+ * with more than one role, edition, or perfume variant. Keep legacy credits
+ * with no mapped role in the work total, without inventing a badge.
  */
-export async function getPersonRoles(
-  personIds: string[],
-): Promise<Record<string, PersonRole[]>> {
+export async function getPersonCardCredits(personIds: string[]) {
+  const roles: Record<string, PersonRole[]> = {};
+  const workCounts: Record<string, Partial<Record<WorkKind, number>>> = {};
   const ids = [...new Set(personIds)].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
-  if (!ids.length) return {};
+  if (!ids.length) return { roles, workCounts };
   const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
-  const rows = resultRows<{ personId: string; roleId: string; kind: WorkKind; label: string; count: number }>(
+  const rows = resultRows<{ personId: string; roleId: string | null; kind: WorkKind; label: string | null; count: number }>(
     await db.execute(sql`
-      select c.person_id as "personId", r.id as "roleId", r.kind::text as kind, r.label, count(*)::int as count
+      select c.person_id as "personId", r.id as "roleId", w.kind, r.label,
+        (case when grouping(r.id) = 1 then count(distinct c.work_id) else count(*) end)::int as count
       from (
-        select wa.author_id as person_id, r.id as role_id from work_authors wa
-          join credit_roles r on r.kind = 'book' and r.level = 'work' and r.legacy_role = wa.role
+        select wa.author_id as person_id, wa.work_id, r.id as role_id from work_authors wa
+          left join credit_roles r on r.kind = 'book' and r.level = 'work' and r.legacy_role = wa.role
           where wa.author_id in (${list})
         union all
-        select ec.author_id, r.id from edition_contributors ec
-          join credit_roles r on r.kind = 'book' and r.level = 'edition' and r.legacy_role = ec.role
+        select ec.author_id, e.work_id, r.id from edition_contributors ec join editions e on e.id = ec.edition_id
+          left join credit_roles r on r.kind = 'book' and r.level = 'edition' and r.legacy_role = ec.role
           where ec.author_id in (${list})
         union all
-        select wc.person_id, wc.role_id from work_credits wc where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
+        select wc.person_id, wc.work_id, wc.role_id from work_credits wc
+          where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
         union all
-        select p.person_id, 'perfume.perfumer' from perfume_variant_perfumers p where p.person_id in (${list})
+        select p.person_id, v.work_id, 'perfume.perfumer' from perfume_variant_perfumers p
+          join perfume_variants v on v.id = p.variant_id where p.person_id in (${list})
       ) c
-      join credit_roles r on r.id = c.role_id
-      group by c.person_id, r.id, r.kind, r.label
+      join works w on w.id = c.work_id
+      left join credit_roles r on r.id = c.role_id
+      group by c.person_id, w.kind, grouping sets ((r.id, r.label), ())
+      having grouping(r.id) = 1 or r.id is not null
     `),
   );
-  const roles: Record<string, PersonRole[]> = {};
-  for (const { personId, ...role } of rows) (roles[personId] ??= []).push(role);
-  return roles;
+  for (const { personId, roleId, kind, label, count } of rows) {
+    if (roleId === null) (workCounts[personId] ??= {})[kind] = count;
+    else if (label !== null) (roles[personId] ??= []).push({ roleId, kind, label, count });
+  }
+  return { roles, workCounts };
 }
 
 /**
@@ -366,38 +386,6 @@ export async function getPersonWorkCounts(personIds: string[]): Promise<Record<s
   return Object.fromEntries(rows.map((r) => [r.personId, r.works]));
 }
 
-/**
- * How many works each person is credited on, per collection: a person
- * card's "3 films · 1 perfume" (SLN-1025). The same credits as
- * `getPersonWorkCounts`, each work once.
- */
-export async function getPersonWorkCountsByKind(
-  personIds: string[],
-): Promise<Record<string, Partial<Record<WorkKind, number>>>> {
-  const ids = [...new Set(personIds)].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
-  if (!ids.length) return {};
-  const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
-  const rows = resultRows<{ personId: string; kind: WorkKind; works: number }>(
-    await db.execute(sql`
-      select credits.person_id as "personId", w.kind, count(distinct credits.work_id)::int as works from (
-        select wa.author_id as person_id, wa.work_id from work_authors wa where wa.author_id in (${list})
-        union all
-        select ec.author_id, e.work_id from edition_contributors ec join editions e on e.id = ec.edition_id
-          where ec.author_id in (${list})
-        union all
-        select wc.person_id, wc.work_id from work_credits wc where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
-        union all
-        select p.person_id, v.work_id from perfume_variant_perfumers p join perfume_variants v on v.id = p.variant_id
-          where p.person_id in (${list})
-      ) credits join works w on w.id = credits.work_id
-      group by credits.person_id, w.kind
-    `),
-  );
-  const counts: Record<string, Partial<Record<WorkKind, number>>> = {};
-  for (const r of rows) (counts[r.personId] ??= {})[r.kind] = r.works;
-  return counts;
-}
-
 /** One work a person is credited on, with one of their roles on it */
 export interface PersonWorkCredit {
   kind: WorkKind;
@@ -420,15 +408,15 @@ export async function getPersonWorkCredits(personId: string): Promise<PersonWork
         select distinct w.kind::text as kind, r.id as "roleId", r.label as role, w.id as "workId", w.title, w.slug
       from (
         select c.work_id, c.role_id from work_credits c where c.person_id = ${personId}::uuid and ${visibleWork(sql`c.work_id`)}
-        union
+        union all
         select wa.work_id, r.id from work_authors wa
           join credit_roles r on r.kind = 'book' and r.level = 'work' and r.legacy_role = wa.role
           where wa.author_id = ${personId}::uuid
-        union
+        union all
         select e.work_id, r.id from edition_contributors ec join editions e on e.id = ec.edition_id
           join credit_roles r on r.kind = 'book' and r.level = 'edition' and r.legacy_role = ec.role
           where ec.author_id = ${personId}::uuid
-        union
+        union all
         select v.work_id, 'perfume.perfumer' from perfume_variant_perfumers p
           join perfume_variants v on v.id = p.variant_id where p.person_id = ${personId}::uuid
       ) c
@@ -445,14 +433,15 @@ export async function getPersonWorkCredits(personId: string): Promise<PersonWork
  * collections people belong to, and every role someone is credited with.
  */
 export async function getPeopleFilterOptions() {
+  // PERSON_CREDITS already deduplicates every (person, role) pair.
   const [collections, roles] = await Promise.all([
     db.execute(
       sql`select kind::text as kind, count(*)::int as count from person_domains pd where ${visiblePersonDomain} group by kind order by kind`,
     ),
     db.execute(
-      sql`select c.role_id as "roleId", cr.kind::text as kind, cr.label, count(distinct c.person_id)::int as count
+      sql`select c.role_id as "roleId", cr.kind::text as kind, cr.label, count(*)::int as count
         from ${PERSON_CREDITS} c join credit_roles cr on cr.id = c.role_id
-        group by c.role_id, cr.kind, cr.label order by cr.kind, count(distinct c.person_id) desc, cr.label`,
+        group by c.role_id, cr.kind, cr.label order by cr.kind, count(*) desc, cr.label`,
     ),
   ]);
   return {
@@ -469,47 +458,22 @@ export async function getDistinctNationalities(): Promise<NationalityOption[]> {
     .orderBy(asc(countries.name));
 }
 
-export async function getDistinctGenders(): Promise<string[]> {
-  const result = await db
-    .selectDistinct({ gender: authors.gender })
-    .from(authors)
-    .where(isNotNull(authors.gender))
-    .orderBy(asc(authors.gender));
-  return result
-    .map((r) => r.gender)
-    .filter((g) => g !== null)
-    .map((g) => g as string);
-}
-
-export async function getDistinctZodiacSigns(): Promise<string[]> {
-  const result = await db
-    .selectDistinct({ zodiacSign: authors.zodiacSign })
-    .from(authors)
-    .where(isNotNull(authors.zodiacSign))
-    .orderBy(asc(authors.zodiacSign));
-  return result.map((r) => r.zodiacSign).filter((z): z is string => z !== null);
-}
-
-export async function getAuthorBirthYearRange(): Promise<{ min: number | null; max: number | null }> {
-  const [result] = await db
-    .select({
-      min: min(authors.birthYear),
-      max: max(authors.birthYear),
-    })
-    .from(authors)
-    .where(isNotNull(authors.birthYear));
-  return { min: result?.min ?? null, max: result?.max ?? null };
-}
-
-export async function getAuthorDeathYearRange(): Promise<{ min: number | null; max: number | null }> {
-  const [result] = await db
-    .select({
-      min: min(authors.deathYear),
-      max: max(authors.deathYear),
-    })
-    .from(authors)
-    .where(isNotNull(authors.deathYear));
-  return { min: result?.min ?? null, max: result?.max ?? null };
+/** All four filters read columns of the same table and share one scan. */
+export async function getPeopleDemographics() {
+  const [row] = await db.select({
+    genders: sql<string[] | null>`json_agg(distinct ${authors.gender} order by ${authors.gender}) filter (where ${authors.gender} is not null)`,
+    zodiacSigns: sql<string[] | null>`json_agg(distinct ${authors.zodiacSign} order by ${authors.zodiacSign}) filter (where ${authors.zodiacSign} is not null)`,
+    birthMin: min(authors.birthYear),
+    birthMax: max(authors.birthYear),
+    deathMin: min(authors.deathYear),
+    deathMax: max(authors.deathYear),
+  }).from(authors);
+  return {
+    genders: row.genders ?? [],
+    zodiacSigns: row.zodiacSigns ?? [],
+    birthYearRange: { min: row.birthMin, max: row.birthMax },
+    deathYearRange: { min: row.deathMin, max: row.deathMax },
+  };
 }
 
 /**
@@ -595,7 +559,7 @@ export async function getAuthorBySlug(slug: string) {
       media: {
         where: inArray(media.type, ["poster", "background"]),
         columns: { type: true, isActive: true, s3Key: true, thumbnailS3Key: true, cropX: true, cropY: true, cropZoom: true, brightness: true, contrast: true },
-        orderBy: [desc(media.isActive), asc(media.id)],
+        orderBy: [desc(media.isActive), asc(media.sortOrder), desc(media.createdAt), asc(media.id)],
       },
     },
   });

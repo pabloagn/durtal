@@ -2,8 +2,9 @@
 
 import { SEARCH_INPUT_ATTRIBUTES } from "@/lib/ui/input-attributes";
 
-import { useRef, useState, useEffect, useCallback, useLayoutEffect } from "react";
+import { useId, useRef, useState, useEffect, useCallback, useLayoutEffect } from "react";
 import { SlidersHorizontal, ChevronDown, Search, Check } from "lucide-react";
+import { floatChoices, revealChoice } from "@/components/ui/floating-panel";
 import { RangeSlider } from "@/components/ui/range-slider";
 import { Button } from "@/components/ui/button";
 import { isComposing } from "@/lib/shortcuts/shortcuts";
@@ -56,6 +57,9 @@ export type AnyFilterGroup = FilterGroup | RangeFilterGroup;
 const isRange = (group: AnyFilterGroup): group is RangeFilterGroup => "type" in group && group.type === "range";
 
 interface FilterDropdownProps {
+  /** Remain anchored to the trigger, even in a scrolling dialog. */
+  floating?: boolean;
+  triggerLabel?: string;
   groups: AnyFilterGroup[];
   activeFilters: Record<string, string[]>;
   onFilterChange: (key: string, values: string[]) => void;
@@ -152,6 +156,8 @@ function OptionRow({
 }
 
 export function FilterDropdown({
+  floating = false,
+  triggerLabel = "Filter",
   groups,
   activeFilters,
   onFilterChange,
@@ -162,6 +168,7 @@ export function FilterDropdown({
   failed = false,
   sections,
 }: FilterDropdownProps) {
+  const panelId = useId();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -170,33 +177,25 @@ export function FilterDropdown({
   const [groupSearchTerms, setGroupSearchTerms] = useState<Record<string, string>>({});
   const [section, setSection] = useState<string | null>(null);
 
-  // Track which groups are expanded: default first group open, rest closed
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
-    () => {
-      const initial: Record<string, boolean> = {};
-      groups.forEach((g, i) => {
-        initial[g.key] = i === 0;
-      });
-      return initial;
-    },
-  );
+  // Untouched groups follow their position, including lazy-loaded groups.
+  // Store only explicit choices so recomputing the options never moves focus.
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
-  // When groups list changes (e.g. on first render), initialise new keys
-  useEffect(() => {
-    setExpandedGroups((prev) => {
-      const next = { ...prev };
-      groups.forEach((g, i) => {
-        if (!(g.key in next)) {
-          next[g.key] = i === 0;
-        }
-      });
-      return next;
-    });
-  }, [groups]);
-
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  // On a short screen an expanded group can start just above Done. Scroll
+  // only the options pane and keep its heading visible above the choices.
+  const openingGroup = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const group = openingGroup.current;
+    openingGroup.current = null;
+    const pane = group?.parentElement;
+    if (!group || !pane) return;
+    const first = group.querySelector("label, [role=slider]") ?? group.querySelector("input");
+    if (!first) return;
+    const viewport = pane.getBoundingClientRect();
+    if (first.getBoundingClientRect().bottom > viewport.bottom) {
+      pane.scrollTop += Math.max(0, group.getBoundingClientRect().top - viewport.top);
+    }
+  }, [expandedGroups]);
 
   const activeCount =
     Object.values(activeFilters).reduce((sum, vals) => sum + vals.length, 0) +
@@ -209,6 +208,10 @@ export function FilterDropdown({
   // A panel with sections opens on the first section with a chosen value
   const currentSection =
     sections && (section ?? sections.find((s) => sectionCount(s) > 0) ?? sections[0]);
+
+  // A single group already named by its trigger needs no second toggle.
+  const singleGroup = floating && !sections && !loading && !failed && groups.length === 1 &&
+    groups[0].label === triggerLabel && !isRange(groups[0]) ? groups[0] : null;
 
   const handleToggleValue = useCallback(
     (groupKey: string, value: string) => {
@@ -270,7 +273,7 @@ export function FilterDropdown({
       if (e.key !== "Escape" && !enter) return;
       e.preventDefault();
       setOpen(false);
-      triggerRef.current?.focus();
+      triggerRef.current?.focus({ preventScroll: true });
     }
     // In a dialog, let the panel take Escape before the document's handler
     // dismisses the whole dialog. Page filters keep the document listener.
@@ -279,15 +282,17 @@ export function FilterDropdown({
     return () => owner.removeEventListener("keydown", handleKey);
   }, [open]);
 
-  // The panel hangs from the button's right edge; on a narrow window it
+  // Inline panels hang from the button's right edge. On a narrow window the panel
   // moves sideways to stay EDGE px inside it, and the page scrolls to show
-  // all of it when it reaches below the window. It places itself again when
-  // the button moves (a count badge, the sidebar folding) or the window
-  // changes size.
+  // all of it when it reaches below the window. An expanded group can
+  // push Done off screen even when the button hasn't moved.
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const button = containerRef.current;
     if (!open || !panel || !button) return;
+    if (floating && triggerRef.current) return floatChoices(triggerRef.current, panel, "end");
+    let previousHeight = 0;
+    let previousViewport = window.innerHeight;
     const place = () => {
       // The window's width without its scrollbar: 100vw counts a classic scrollbar
       const width = document.documentElement.clientWidth;
@@ -297,10 +302,15 @@ export function FilterDropdown({
       const right = width - EDGE;
       const shift = rect.left < EDGE ? EDGE - rect.left : rect.right > right ? right - rect.right : 0;
       if (shift) panel.style.translate = `${shift}px 0`;
-      return rect;
+      // Leave manual scrolling alone when the panel shrinks or only moves sideways.
+      const needsRoom = rect.height > previousHeight || window.innerHeight < previousViewport;
+      previousHeight = rect.height;
+      previousViewport = window.innerHeight;
+      if (needsRoom && rect.bottom > window.innerHeight) panel.scrollIntoView({ block: "nearest" });
     };
-    if (place().bottom > window.innerHeight) panel.scrollIntoView({ block: "nearest" });
-    const observer = new ResizeObserver(() => place());
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
     observer.observe(button);
     if (button.parentElement) observer.observe(button.parentElement);
     window.addEventListener("resize", place);
@@ -308,7 +318,7 @@ export function FilterDropdown({
       observer.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [open]);
+  }, [open, floating]);
 
   /** A checkbox or swatch group's rows, with a search when the list is long */
   const renderOptions = (group: FilterGroup) => {
@@ -395,6 +405,7 @@ export function FilterDropdown({
       {/* Trigger button */}
       <button
         ref={triggerRef}
+        type="button"
         onClick={() => {
           onIntent?.();
           setOpen((prev) => !prev);
@@ -402,6 +413,7 @@ export function FilterDropdown({
         onPointerEnter={onIntent}
         onFocus={onIntent}
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         // Where focus goes when a list loses the control that had it (SLN-838)
         data-list-focus="filters"
         // Outlined like the sort chips and view modes beside it, so a wrapped row starts on the same edge
@@ -412,7 +424,7 @@ export function FilterDropdown({
         }`}
       >
         <SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />
-        Filter
+        {triggerLabel}
         {activeCount > 0 && (
           <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-selection-bg text-micro font-medium leading-none text-fg-primary">
             {activeCount}
@@ -424,11 +436,18 @@ export function FilterDropdown({
       {open && (
         <div
           ref={panelRef}
-          className={`glass absolute right-0 top-full z-50 mt-1.5 ${
+          id={panelId}
+          data-filter-panel=""
+          popover={floating ? "manual" : undefined}
+          className={floating ? "glass choice-panel" : `glass absolute right-0 top-full z-50 mt-1.5 ${
             sections ? "w-[34rem] overflow-hidden" : "min-w-56"
           }`}
         >
-          {sections && currentSection ? (
+          {singleGroup ? (
+            <div role="group" aria-label={singleGroup.label} className="max-h-96 overflow-y-auto pt-2">
+              {renderOptions(singleGroup)}
+            </div>
+          ) : sections && currentSection ? (
             /* A rail of sections, and the chosen section's groups beside it */
             <div className="flex h-[min(26rem,60vh)]">
               <div
@@ -437,7 +456,7 @@ export function FilterDropdown({
                 aria-label="Filter sections"
                 className="w-28 shrink-0 overflow-y-auto border-r border-glass-border py-1.5 sm:w-32"
               >
-                {sections.map((name) => {
+                {sections.map((name, index) => {
                   const selected = name === currentSection;
                   const count = sectionCount(name);
                   return (
@@ -446,7 +465,27 @@ export function FilterDropdown({
                       type="button"
                       role="tab"
                       aria-selected={selected}
+                      aria-controls={`${panelId}-options`}
+                      tabIndex={selected ? 0 : -1}
                       onClick={() => setSection(name)}
+                      onKeyDown={(event) => {
+                        if (event.ctrlKey || event.metaKey || event.altKey || isComposing(event.nativeEvent)) return;
+                        const n = sections.length;
+                        let next: number;
+                        switch (event.key) {
+                          case "ArrowDown": next = (index + 1) % n; break;
+                          case "ArrowUp": next = (index + n - 1) % n; break;
+                          case "Home": next = 0; break;
+                          case "End": next = n - 1; break;
+                          default: return;
+                        }
+                        event.preventDefault();
+                        const rail = event.currentTarget.parentElement!;
+                        const tab = rail.children[next] as HTMLElement;
+                        setSection(sections[next]);
+                        tab.focus({ preventScroll: true });
+                        revealChoice(rail, tab);
+                      }}
                       className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors pointer-coarse:min-h-11 focus-visible:-outline-offset-2 ${
                         selected
                           ? "bg-bg-tertiary text-fg-primary"
@@ -459,7 +498,7 @@ export function FilterDropdown({
                   );
                 })}
               </div>
-              <div role="tabpanel" aria-label={currentSection} className="min-w-0 flex-1 overflow-y-auto pb-1">
+              <div key={currentSection} id={`${panelId}-options`} role="tabpanel" aria-label={currentSection} className="min-w-0 flex-1 overflow-y-auto pb-1">
                 {status}
                 {groups
                   .filter((g) => g.section === currentSection)
@@ -483,7 +522,7 @@ export function FilterDropdown({
               {/* Filter groups */}
               <div className="max-h-96 overflow-y-auto">
                 {groups.map((group, groupIdx) => {
-                  const isExpanded = expandedGroups[group.key] ?? false;
+                  const isExpanded = expandedGroups[group.key] ?? (groupIdx === 0);
                   // A range's active state shows in the button's count
                   const count = isRange(group) ? 0 : groupActiveCount(group);
 
@@ -499,7 +538,11 @@ export function FilterDropdown({
                       {/* Collapsible group header */}
                       <button
                         type="button"
-                        onClick={() => toggleGroup(group.key)}
+                        aria-expanded={isExpanded}
+                        onClick={(event) => {
+                          if (!isExpanded) openingGroup.current = event.currentTarget.parentElement;
+                          setExpandedGroups((prev) => ({ ...prev, [group.key]: !isExpanded }));
+                        }}
                         className="flex w-full items-center justify-between px-3 pb-1 pt-2.5 text-left pointer-coarse:min-h-11"
                       >
                         <div className="flex items-center gap-1.5">
@@ -537,7 +580,7 @@ export function FilterDropdown({
                     type="button"
                     onClick={() => {
                       onClearAll();
-                      doneRef.current?.focus();
+                      doneRef.current?.focus({ preventScroll: true });
                     }}
                     className="text-command text-xs"
                   >
@@ -554,7 +597,7 @@ export function FilterDropdown({
               variant="primary"
               onClick={() => {
                 setOpen(false);
-                triggerRef.current?.focus();
+                triggerRef.current?.focus({ preventScroll: true });
               }}
             >
               Done

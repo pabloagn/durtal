@@ -28,13 +28,15 @@ export async function loadRelatedTiles(
     imageKey: string | null;
     tone: string | null;
     showPoster: string | null;
+    showFrame: DomainTile["posterFrame"] | null;
     showYear: number | null;
     date: CatalogueDate | null;
   }>(
     await db.execute(sql`
-    select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating,
+    select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating::float8 as rating,
       coalesce(h.names,c.names) as creators,
       coalesce(tv.personal->>'poster',tv.data->>'poster') as "showPoster", w.original_year as "showYear",
+      tv.personal->'posterFrame' as "showFrame",
       coalesce(m.thumbnail_s3_key,m.s3_key) as "imageKey",
       m.color_palette->'dominant'->>'hex' as tone,
       case when d.id is not null then jsonb_build_object('precision',d.precision,
@@ -83,6 +85,7 @@ export async function loadRelatedTiles(
         creators: row.creators,
         date: row.kind === "show" ? row.showYear?.toString() ?? null : catalogueDateYears(row.date),
         imageUrl: row.kind === "show" ? showImage(row.showPoster) || null : row.imageKey ? mediaUrl(row.imageKey) : null,
+        ...(row.showFrame ? { posterFrame: row.showFrame } : {}),
         tone: row.tone,
         rating: row.rating,
         // Raw Drizzle queries can return timestamp strings. The dashboard

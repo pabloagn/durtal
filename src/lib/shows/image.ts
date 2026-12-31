@@ -1,5 +1,7 @@
 const imageSizes = {
   small: "w185",
+  portrait: "h632",
+  backdropPreview: "w780",
   poster: "w500",
   wide: "w1280",
   original: "original",
