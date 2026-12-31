@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { batchedReads } from "@/lib/db/read-batch";
 import { DEVICE_COOKIE, isDeviceId } from "@/lib/reader/device";
 import { parseEbookLibraryParams } from "./library-params";
 import { getContinueReading, getEbooksPage, readableFiles, type LibraryEbook } from "./library-queries";
@@ -22,7 +23,7 @@ function metadata(ebook: LibraryEbook, descriptor = continueTarget({
  */
 export async function paletteEbooks(query: string): Promise<PaletteEbook[]> {
   const params = parseEbookLibraryParams({ q: query });
-  const rows = await getEbooksPage({ ...params, perPage: 10, page: 1, offset: 0 });
+  const rows = await getEbooksPage({ ...params, perPage: 10, page: 1, offset: 0 }, batchedReads);
   return rows.map((ebook) => ({ ebook: metadata(ebook, undefined, ebook.bookTitle ?? ebook.title),
     matchState: ebook.matchState, workId: ebook.bookId ?? null }));
 }

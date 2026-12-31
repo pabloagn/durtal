@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { resultRows } from "@/lib/harmonization/store";
 import { todayLocal } from "@/lib/utils/date";
 import { currentEvents, progress, type Episode } from "./progress";
@@ -30,7 +30,7 @@ export async function dashboardShows(limit: number, today = todayLocal()) {
   const unchanged = snapshot.versions
     ? sql`(${snapshot.versions}::jsonb ->> w.id::text) = ${version}`
     : sql`false`;
-  const rows = resultRows<{ id: string; version: string; input: QueueInput | null }>(await db.execute(sql`
+  const rows = resultRows<{ id: string; version: string; input: QueueInput | null }>(await batchedReads.execute(sql`
     select w.id, ${version} as version, case when ${unchanged} then null else (
       select json_build_object(
         'ended', tv.ended,

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { atomic } from "@/lib/db/atomic";
 import { lockReaderNotes } from "@/lib/reading/reader-write-locks";
 import { withReadableErrors } from "@/lib/db/errors";
@@ -206,7 +207,7 @@ export async function getPaceContext(readingIds: string[] | "reading"): Promise<
       priors: { language: string | null; format: ReadingFormat | null; level: number; pages: number; hours: number }[] | null;
     };
   }>(
-    await db.execute(sql`
+    await batchedReads.execute(sql`
       with ids as (${ids}),
       counted as (select c.session_id, c.pages from ${countedPagesSql()} c where c.session_id is not null),
       priors as (
@@ -1418,7 +1419,7 @@ export async function getReadingHubOpen(today: string) {
     counts: { reading: number; paused: number };
     duplicateOpenWorks: number;
     rows: { reading: Pick<Reading, "id" | "status" | "format" | "unit" | "currentPage" | "currentPercent" | "currentMinutes" | "totalPages" | "totalMinutes"> & { lastReadAt: string | null; updatedAt: string }; work: { id: string; title: string; slug: string | null }; fingerprint: string; author: string | null; cover: string | null; pausedAt: string | null }[];
-  }>(await db.execute(sql`with ranked as (
+  }>(await batchedReads.execute(sql`with ranked as (
     select r.id,r.status,row_number() over(partition by r.status order by r.last_read_at desc nulls last,r.started_on desc nulls last,r.created_at desc,r.id desc) as place
     from readings r where r.status in ('reading','paused')
   ) select
@@ -1447,7 +1448,7 @@ export async function getReadingHubOpen(today: string) {
 export async function getOpenReadings() {
   const { getReaderLinksForOpenReadings } = await import("@/lib/ebooks/queries");
   const [found, links] = await Promise.all([
-    db.execute(sql`select to_jsonb(r) as reading, md5(to_jsonb(r)::text) as fingerprint,
+    batchedReads.execute(sql`select to_jsonb(r) as reading, md5(to_jsonb(r)::text) as fingerprint,
         jsonb_build_object('id', w.id, 'title', w.title, 'slug', w.slug) as work,
         (select max(h.changed_at) from reading_status_history h where h.reading_id = r.id and h.to_status = 'paused') as "pausedAt",
         (select a.name from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = w.id order by wa.sort_order limit 1) as author,

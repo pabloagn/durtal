@@ -11,6 +11,7 @@ a database that lacks one of this release's migrations refuses the start
 """
 import argparse
 import base64
+import http.client
 import importlib.util
 import json
 import os
@@ -253,6 +254,24 @@ def probe_health(port, manifest, fetch=None, pid=None):
     return data.get('status') == 'ok' and data.get('service') == 'durtal' and data.get('build') == expected
 
 
+def warm_show_list(port):
+    """Prime the in-memory summary after readiness, without delaying service.
+
+    Use a direct loopback connection without proxies, cookies or redirects.
+    A failed warmup leaves the normal on-demand path in charge.
+    """
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=20)
+    try:
+        connection.request('GET', '/api/shows/library?detail=0', headers={'Accept-Encoding': 'gzip'})
+        with connection.getresponse() as response:
+            while response.read(65536):
+                pass
+    except (OSError, http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+
+
 def launch(config, config_hash):
     config_path = owned_path(config)
     if config_path.stat().st_mode & 0o077 or file_hash(config_path) != config_hash:
@@ -298,6 +317,8 @@ def launch(config, config_hash):
             if ready:
                 break
             stop.wait(1)
+        if ready and not stop.is_set():
+            threading.Thread(target=warm_show_list, args=(config['port'],), daemon=True).start()
         if not ready and not stop.is_set():
             child.terminate()
             log.write('Startup readiness failed; no automatic promotion')

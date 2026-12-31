@@ -349,6 +349,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(release.Refusal): launcher.launch(path, release.file_hash(path))
             preflight.assert_called_once(); spawn.assert_not_called()
 
+    def test_show_warmup_stays_local_and_handles_unavailable_service(self):
+        with patch.object(launcher.http.client, 'HTTPConnection') as connect:
+            connection = connect.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.read.side_effect = [b'compressed', b'']
+            launcher.warm_show_list(3110)
+            connect.assert_called_once_with('127.0.0.1', 3110, timeout=20)
+            connection.request.assert_called_once_with('GET', '/api/shows/library?detail=0', headers={'Accept-Encoding': 'gzip'})
+            self.assertEqual(response.read.call_count, 2)
+            connection.close.assert_called_once()
+            connection.request.side_effect = TimeoutError()
+            launcher.warm_show_list(3110)
+            self.assertEqual(connection.close.call_count, 2)
+
     def test_crash_restarts_reuse_verified_env_without_keychain_reread(self):
         root, manifest = self.make_release(); config = self.cloudfront_config(root)
         config['python']['path'] = str(Path(sys.executable).resolve())

@@ -1,6 +1,6 @@
 import { showImage } from "@/lib/shows/image";
 import { sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { resultRows } from "@/lib/harmonization/store";
 import { catalogueDateYears, type CatalogueDate } from "./dates";
 import { WORK_DOMAINS } from "./domains";
@@ -32,7 +32,7 @@ export async function loadRelatedTiles(
     showYear: number | null;
     date: CatalogueDate | null;
   }>(
-    await db.execute(sql`
+    await batchedReads.execute(sql`
     select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating::float8 as rating,
       coalesce(h.names,c.names) as creators,
       coalesce(tv.personal->>'poster',tv.data->>'poster') as "showPoster", w.original_year as "showYear",

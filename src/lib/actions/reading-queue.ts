@@ -4,6 +4,7 @@ import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { atomic } from "@/lib/db/atomic";
 import { withReadableErrors } from "@/lib/db/errors";
 import { editions, readingQueue, readings, works } from "@/lib/db/schema";
@@ -283,7 +284,7 @@ export async function getQueue(input?: z.input<typeof getQueueSchema>): Promise<
 /** The first queued books, for the hub's strip */
 export async function getQueueHead(limit = 5) {
   return resultRows<{ workId: string; title: string; slug: string | null; editionId: string | null; cover: string | null }>(
-    await db.execute(sql`
+    await batchedReads.execute(sql`
       select w.id::text as "workId", w.title, w.slug, q.edition_id::text as "editionId",
         coalesce((select coalesce(e.thumbnail_s3_key, e.cover_s3_key) from editions e where e.id = q.edition_id), ${workCoverSql(sql`w.id`)}) as cover
       from reading_queue q join works w on w.id = q.work_id
