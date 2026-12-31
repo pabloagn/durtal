@@ -74,7 +74,7 @@ vi.mock("@/lib/s3/client", async () => {
 });
 import {
   getImagePresentation,
-  saveImagePresentation,
+  saveImagePresentation as saveWithRevision,
   getImageAdjustmentStyles,
 } from "@/lib/actions/image-adjustments";
 import { buildDisplayFiles, commitDisplay } from "@/lib/media/display";
@@ -82,6 +82,16 @@ import { POST as applyCrops } from "@/app/api/media/apply-crops/route";
 import { POST as reprocessAuthor } from "@/app/api/media/reprocess-author/route";
 import { NextRequest } from "next/server";
 import sharp from "sharp";
+
+// Each ordinary save begins with a freshly loaded editor. Race tests pass
+// their own revision to the real action.
+async function saveImagePresentation(
+  source: string,
+  input: Omit<Parameters<typeof saveWithRevision>[1], "revision">,
+) {
+  const { revision } = await getImagePresentation(source);
+  return saveWithRevision(source, { ...input, revision });
+}
 
 describe.skipIf(!url)("shared image adjustments with PostgreSQL", () => {
   const db = testDb!;
@@ -396,6 +406,228 @@ describe.skipIf(!url)("shared image adjustments with PostgreSQL", () => {
       crop: { cropX, cropY, cropZoom },
     });
 
+  it("rejects competing first saves inside the transaction and keeps paired media values together", async () => {
+    const item = await poster();
+    const source = s3ImageSource(item.s3Key);
+    const baseline = await getImagePresentation(source);
+    const attempts = [120, 130].map((brightness) =>
+      saveWithRevision(source, {
+        revision: baseline.revision,
+        settings: { brightness },
+      }),
+    );
+    const results = await Promise.allSettled(attempts);
+    expect(
+      results.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      results.filter((result) => result.status === "rejected"),
+    ).toHaveLength(1);
+    const current = await getImagePresentation(source);
+    expect((await db.select().from(schema.media))[0].brightness).toBe(
+      current.settings.brightness,
+    );
+    expect(current.revision).not.toBe(baseline.revision);
+    const failed = results.find(
+      (result) => result.status === "rejected",
+    ) as PromiseRejectedResult;
+    expect(failed.reason.message).toContain("Reload and review");
+  });
+
+  it("guards an absent edition adjustment row as well as media rows", async () => {
+    const [work] = await db
+      .insert(schema.works)
+      .values({ title: "Revision fixture" })
+      .returning();
+    await db.insert(schema.editions).values({
+      workId: work.id,
+      title: "Revision edition",
+      coverS3Key: "edition.jpg",
+      thumbnailS3Key: "edition-thumb.jpg",
+    });
+    const source = s3ImageSource("edition-thumb.jpg");
+    const { revision } = await getImagePresentation(source);
+    const results = await Promise.allSettled(
+      [110, 140].map((contrast) =>
+        saveWithRevision(source, { revision, settings: { contrast } }),
+      ),
+    );
+    expect(
+      results.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    const loser = results.find(
+      (result) => result.status === "rejected",
+    ) as PromiseRejectedResult;
+    expect(loser.reason.message).toContain("Reload and review");
+    const saved = results.find(
+      (result) => result.status === "fulfilled",
+    ) as PromiseFulfilledResult<Awaited<ReturnType<typeof saveWithRevision>>>;
+    const current = await getImagePresentation(s3ImageSource("edition.jpg"));
+    expect(current.revision).toBe(saved.value.revision);
+    expect(current.settings).toEqual(saved.value.settings);
+  });
+
+  it("shares the thumbnail canonical identity for a venue with an empty full key and rejects stale saves", async () => {
+    const thumbnail = "gold/media/fixture/venue_thumb.webp";
+    await db.insert(schema.venues).values({
+      name: "Thumbnail-only venue",
+      type: "bookshop",
+      posterS3Key: "",
+      thumbnailS3Key: thumbnail,
+    });
+    const source = s3ImageSource(thumbnail);
+    const first = await getImagePresentation(source);
+    expect(first.assetKey).toBe(thumbnail);
+    const saved = await saveWithRevision(source, {
+      revision: first.revision,
+      settings: { contrast: 137 },
+    });
+    const current = await getImagePresentation(source);
+    expect(saved.assetKey).toBe(thumbnail);
+    expect(current.settings.contrast).toBe(137);
+    expect(current.revision).toBe(saved.revision);
+    expect(current.revision).not.toBe(first.revision);
+    await expect(
+      saveWithRevision(source, {
+        revision: first.revision,
+        settings: { contrast: 190 },
+      }),
+    ).rejects.toThrow("Reload and review");
+    expect(await getImagePresentation(source)).toEqual(current);
+    const rows = await db.select().from(schema.imageAdjustments);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].assetKey).toBe(thumbnail);
+  });
+
+  it("retains sub-millisecond revision precision and rejects a settings-only stale save", async () => {
+    const item = await poster();
+    const source = s3ImageSource(item.s3Key);
+    await saveImagePresentation(source, { settings: { contrast: 110 } });
+    await db.execute(sql`update image_adjustments set updated_at =
+      date_trunc('milliseconds', clock_timestamp()) + interval '123 microseconds'
+      where asset_key = ${item.s3Key}`);
+    const first = await getImagePresentation(source);
+    const [before] = await db.select().from(schema.imageAdjustments);
+    await db.execute(sql`update image_adjustments set updated_at = updated_at + interval '1 microsecond'
+      where asset_key = ${item.s3Key}`);
+    const second = await getImagePresentation(source);
+    const [after] = await db.select().from(schema.imageAdjustments);
+    expect(before.updatedAt.getTime()).toBe(after.updatedAt.getTime());
+    expect(first.revision).not.toBe(second.revision);
+    await expect(
+      saveWithRevision(source, {
+        revision: first.revision,
+        settings: { brightness: 190 },
+      }),
+    ).rejects.toThrow("Reload and review");
+    expect((await getImagePresentation(source)).revision).toBe(second.revision);
+    expect((await db.select().from(schema.media))[0].brightness).toBe(
+      item.brightness,
+    );
+  });
+
+  it("refuses an outdated display alias after the editor's image was replaced", async () => {
+    const { item } = await croppablePoster();
+    const first = await cropTo(s3ImageSource(item.s3Key), 0, 0, 200);
+    const source = s3ImageSource(first.assetKey);
+    const loaded = await getImagePresentation(source);
+    const second = await cropTo(source, 100, 100, 200);
+    const current = await row(item.id);
+    const keys = [...store.keys()].sort();
+    expect(current.s3Key).toBe(second.assetKey);
+    expect(store.has(first.assetKey)).toBe(false);
+    await expect(saveWithRevision(source, {
+      revision: loaded.revision,
+      settings: { brightness: 190 },
+    })).rejects.toThrow("Reload and review");
+    expect(await row(item.id)).toEqual(current);
+    expect([...store.keys()].sort()).toEqual(keys);
+  });
+
+  it("rejects a stale crop before changing any files or settings", async () => {
+    const { item, image } = await croppablePoster();
+    const source = s3ImageSource(item.s3Key);
+    const stale = await getImagePresentation(source);
+    const winner = await saveWithRevision(source, {
+      revision: stale.revision,
+      settings: { contrast: 123 },
+    });
+    const before = await row(item.id);
+    const keys = [...store.keys()].sort();
+    await expect(
+      saveWithRevision(source, {
+        revision: stale.revision,
+        settings: { contrast: 170 },
+        crop: { cropX: 0, cropY: 0, cropZoom: 200 },
+      }),
+    ).rejects.toThrow("Reload and review");
+    expect(await row(item.id)).toEqual(before);
+    expect([...store.keys()].sort()).toEqual(keys);
+    expect(store.get(item.s3Key)).toEqual(image);
+    expect((await getImagePresentation(source)).revision).toBe(winner.revision);
+    expect((await getImagePresentation(source)).settings.contrast).toBe(123);
+  });
+
+  it.each([
+    { cropX: 50, cropY: 50, cropZoom: 100 },
+    { cropX: 25, cropY: 70, cropZoom: 135 },
+  ])(
+    "preserves unchanged neutral/legacy files and zoom on a filter-only Save %j",
+    async (framing) => {
+      const { item, image } = await croppablePoster();
+      await db
+        .update(schema.media)
+        .set(framing)
+        .where(eq(schema.media.id, item.id));
+      const source = s3ImageSource(item.s3Key);
+      const loaded = await getImagePresentation(source);
+      const keys = [...store.keys()].sort();
+      const saved = await saveWithRevision(source, {
+        revision: loaded.revision,
+        settings: { ...loaded.settings, exposure: 1 },
+        crop: loaded.crop!,
+      });
+      expect(await row(item.id)).toMatchObject({
+        ...framing,
+        s3Key: item.s3Key,
+        thumbnailS3Key: item.thumbnailS3Key,
+        uncroppedS3Key: null,
+        appliedCrop: null,
+      });
+      expect(store.get(item.s3Key)).toEqual(image);
+      expect([...store.keys()].sort()).toEqual(keys);
+      const current = await getImagePresentation(source);
+      expect(current.settings.exposure).toBe(1);
+      expect(current.revision).toBe(saved.revision);
+      expect(current.revision).not.toBe(loaded.revision);
+    },
+  );
+
+  it("preserves a baked crop and retained base on an unchanged filter-only Save", async () => {
+    const { item, image } = await croppablePoster();
+    const cropped = await cropTo(s3ImageSource(item.s3Key), 0, 0, 200);
+    const source = s3ImageSource(cropped.assetKey);
+    const before = await row(item.id);
+    const bytes = store.get(before.s3Key);
+    const keys = [...store.keys()].sort();
+    const loaded = await getImagePresentation(source);
+    await saveWithRevision(source, {
+      revision: loaded.revision,
+      settings: { ...loaded.settings, exposure: 1 },
+      crop: loaded.crop!,
+    });
+    expect(await row(item.id)).toMatchObject({
+      s3Key: before.s3Key,
+      thumbnailS3Key: before.thumbnailS3Key,
+      uncroppedS3Key: item.s3Key,
+      appliedCrop: before.appliedCrop,
+      cropZoom: before.cropZoom,
+    });
+    expect(store.get(before.s3Key)).toEqual(bytes);
+    expect(store.get(item.s3Key)).toEqual(image);
+    expect([...store.keys()].sort()).toEqual(keys);
+  });
+
   it("writes the crop into new files and keeps the uncropped image untouched", async () => {
     const { item, image } = await croppablePoster();
     // Zoom 200 at the top-left corner: the top-left quadrant, red
@@ -438,7 +670,7 @@ describe.skipIf(!url)("shared image adjustments with PostgreSQL", () => {
     const { item, image } = await croppablePoster();
     await cropTo(s3ImageSource(item.s3Key), 0, 0, 200);
     const first = await row(item.id);
-    // An editor opened before the first crop still saves
+    // The original image key remains a valid alias for a newly opened editor
     await cropTo(s3ImageSource(item.s3Key), 100, 100, 200);
     const second = await row(item.id);
     expect(await colorOf(store.get(second.s3Key)!)).toBe("blue");

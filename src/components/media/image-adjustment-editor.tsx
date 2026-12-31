@@ -23,7 +23,7 @@ import { useImageAdjustmentUpdate } from "./image-adjustment-provider";
 import { saveImagePresentation, saveEditionCoverPresentation, getEditionCoverPresentation } from "@/lib/actions/catalogue-client";
 import { refusalMessage } from "@/lib/actions/refusal";
 
-type Presentation = Awaited<ReturnType<typeof getImagePresentation>> & { revision?: string };
+type Presentation = Awaited<ReturnType<typeof getImagePresentation>>;
 type Group = "tone" | "colour" | "framing";
 
 // Three groups, each shown whole: the light of the image, its colour, and
@@ -175,6 +175,7 @@ function LoadedEditor({
 }) {
   // A saved crop writes new files, so the image key can change after a save
   const [source, setSource] = useState(initial.source);
+  const [revision, setRevision] = useState(initial.revision);
   const [settings, setSettings] = useState(initial.settings);
   const [crop, setCrop] = useState(initial.crop);
   const [group, setGroup] = useState<Group>("tone");
@@ -225,12 +226,14 @@ function LoadedEditor({
     setSaving(true);
     const fromSave = document.activeElement === saveButton.current;
     try {
-      const record = editionId ? await saveEditionCoverPresentation(editionId, { settings, crop: crop! }, initial.revision!) : await saveImagePresentation(source, {
+      const record = editionId ? await saveEditionCoverPresentation(editionId, { settings, crop: crop! }, initial.revision) : await saveImagePresentation(source, {
+        revision,
         settings,
         ...(crop ? { crop } : {}),
       });
       const next = s3ImageSource(record.assetKey);
       setSource(next);
+      if ("revision" in record) setRevision(record.revision);
       update(record);
       setBaseline({ settings: record.settings, crop });
       setSettings(record.settings);
