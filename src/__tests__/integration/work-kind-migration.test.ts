@@ -237,6 +237,7 @@ describe.skipIf(!url)("work-kind migration on a populated catalogue", () => {
     // 0082–0088 add reader metadata; a legacy catalogue has no new reader
     // history. Check the additions explicitly before projecting legacy rows.
     for (const table of [
+      "show_details", "show_people",
       "ebook_match_candidates", "ebook_annotation_cursors", "ebook_annotation_retired_ids",
       "reader_preferences", "legacy_reader_progress", "reader_quote_undo_receipts",
       "reader_sitting_receipts", "ebook_upload_capacity", "ebook_upload_operations", "order_groups",

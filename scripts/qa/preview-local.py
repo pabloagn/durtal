@@ -99,6 +99,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 DATABASE = "durtal_preview"
@@ -299,6 +300,26 @@ def run(*args, **kwargs):
     return result.stdout.strip()
 
 
+# TMDB IDs disambiguate the British Utopia and similarly titled series.
+SAMPLE_SHOWS = ((81358, "Mr Inbetween"), (46511, "Utopia"), (60574, "Peaky Blinders"), (90812, "Industry"))
+
+
+def seed_shows(address, server):
+    """Only the preview just started by this process may receive these writes."""
+    for tmdb_id, name in SAMPLE_SHOWS:
+        if server.poll() is not None:
+            raise RuntimeError("The preview stopped before loading Shows")
+        body = json.dumps({"requestId": str(uuid.uuid4()),
+                           "action": {"type": "add", "id": tmdb_id, "shelf": "planned"}})
+        request = urllib.request.Request(address + "/api/shows/library", data=body.encode(),
+                                        headers={"Content-Type": "application/json", "Origin": address})
+        with urllib.request.urlopen(request, timeout=150) as response:
+            saved = json.load(response)["shows"][0]
+        if saved["id"] != tmdb_id or saved["title"] != name or saved["log"]["events"]:
+            raise RuntimeError("Unexpected result while loading " + name)
+        print(f"Preview watchlist: {name} ({len(saved['episodes'])} episodes including specials)", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=3410)
@@ -328,12 +349,16 @@ def main():
                         help="add a well-used book for page-weight-heavy.json (scripts/qa/seed-heavy-book.sql)")
     parser.add_argument("--reader-large", type=Path, metavar="DIR",
                         help="with --seed-reader, also the large fixtures make-ebook-fixtures.mjs --large wrote to DIR")
+    parser.add_argument("--seed-shows", action="store_true",
+                        help="read four real series from TMDB into the synthetic preview watchlist")
     parser.add_argument("--api-token", action="store_true",
                         help="give the app a random API token for this run, printed once")
     parser.add_argument("--upload-service", type=Path, metavar="DIR",
                         help="run an e-book upload service for this preview, its state in the new folder DIR "
                              "(needs --s3-dir and pnpm ebooks:upload-service build-inspector at this commit)")
     args = parser.parse_args()
+    if args.seed_shows and (args.from_dump or not 1024 <= args.port <= 65535 or args.port == 3100):
+        parser.error("--seed-shows needs a synthetic preview on a non-live port")
     if args.seed_reader and not args.s3_dir:
         parser.error("--seed-reader needs --s3-dir: the e-books are stored there")
     if args.seed_highlights and not (args.seed_reader or args.ebooks):
@@ -458,6 +483,14 @@ def main():
             print(f"API token for this preview only: {env['DURTAL_API_TOKEN']}", flush=True)
         else:
             env.pop("DURTAL_API_TOKEN", None)
+        if args.seed_shows:
+            # Pass only this read credential. No AWS keys or database URLs from the developer's env.
+            token = os.environ.get("TMDB_READ_ACCESS_TOKEN") or run(
+                "node", "--env-file-if-exists=.env.local", "-e",
+                "process.stdout.write(process.env.TMDB_READ_ACCESS_TOKEN || '')", cwd=ROOT)
+            if not token.strip():
+                raise RuntimeError("--seed-shows needs TMDB_READ_ACCESS_TOKEN")
+            env["TMDB_READ_ACCESS_TOKEN"] = token
         env["NODE_OPTIONS"] = f"--import {BRIDGE.as_uri()}"
         # Readable by this user only: the URL holds the container's password
         fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -501,6 +534,8 @@ def main():
                 break
             except Exception:
                 time.sleep(1)
+        if args.seed_shows:
+            seed_shows(address, server)
         print(f"Preview ready: {address} (database {container}, port {port})", flush=True)
         return server.wait()
     finally:

@@ -1,0 +1,24 @@
+/* Let the shared shell continue to lay out the route's children. */
+.shows {
+  display: contents;
+}
+
+/* The picker floats over high-contrast posters. Keep both menus legible
+   when iOS omits backdrop blur, including during a scroll. */
+.shows [data-show-controls] :global(.glass) {
+  --color-glass-tint: var(--color-bg-secondary);
+}
+
+@media (pointer: coarse) {
+  .shows [data-show-controls] [role="option"] {
+    min-height: 44px;
+  }
+}
+
+/* WebKit reports support for backdrop blur but can composite an unblurred
+   page through a modal dialog. Use Durtal’s opaque fallback on that panel. */
+@supports (font: -apple-system-body) {
+  .shows dialog::before {
+    --color-glass-tint: var(--color-bg-secondary);
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { downloadBlob } from "@/lib/utils/download-blob";
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -131,14 +132,7 @@ export async function triggerExport(
   const filename = filenameMatch?.[1] ?? `export.${format}`;
 
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob,filename);
   const count = Number(res.headers.get("X-Durtal-Goodreads-Unresolved"));
   return { unresolvedIds: entity === "goodreads" && Number.isSafeInteger(count) && count > 0 ? count : 0 };
 }

@@ -35,6 +35,15 @@ const SCAN_TABLES = [
 const FILLED_TABLES = new Set(
   ENTITIES.filter((e) => e.duplicate).map((e) => e.table),
 );
+/** PostgreSQL accepts at most 100 function arguments. Work merges alone
+ * have more than 50 relationship tables. Keep every key in the fingerprint. */
+function jsonObject(pairs: SQL[]): SQL {
+  const parts: SQL[] = [];
+  for (let i = 0; i < pairs.length; i += 100)
+    parts.push(sql`jsonb_build_object(${sql.join(pairs.slice(i, i + 100), sql`, `)})`);
+  return parts.length ? sql.join(parts, sql` || `) : sql`'{}'::jsonb`;
+}
+
 /**
  * The scan columns of one table. `_filled` counts the row's non-blank columns
  * (all of them) for `preferredRecord`.
@@ -87,19 +96,12 @@ function scanTableSql(name: string, shape: "arrays" | "objects"): SQL {
                 or exists (select 1 from works w where w.id = r.work_id and w.kind = 'book')
                 or exists (select 1 from person_domains pd where pd.person_id = r.author_id and pd.kind = 'book')`
             : sql``;
-  // jsonb_build_array and jsonb_build_object take at most 100 arguments.
   const parts: SQL[] = [];
-  for (let i = 0; i < keys.length; i += 50)
-    parts.push(
-      shape === "arrays"
-        ? sql`jsonb_build_array(${sql.join(values.slice(i, i + 50), sql`, `)})`
-        : sql`jsonb_build_object(${sql.join(
-            keys
-              .slice(i, i + 50)
-              .flatMap((k, j) => [sql`${k}::text`, values[i + j]]),
-            sql`, `,
-          )})`,
-    );
+  if (shape === "objects")
+    parts.push(jsonObject(keys.flatMap((key, index) => [sql`${key}::text`, values[index]])));
+  else
+    for (let i = 0; i < values.length; i += 100)
+      parts.push(sql`jsonb_build_array(${sql.join(values.slice(i, i + 100), sql`, `)})`);
   return sql`coalesce((select jsonb_agg(${sql.join(parts, sql` || `)} order by ${order}) from ${ident(name)} r ${where}), '[]'::jsonb)`;
 }
 /** The rows of one table exactly as `loadDataset` returns them, for assertions. */
@@ -151,7 +153,7 @@ export async function loadDataset(): Promise<Dataset> {
     fingerprint: string; data: Record<string, unknown[][]> | null; domain_works: Row[] | null;
   }>(await db.execute(sql`
     with dataset as materialized (
-      select jsonb_build_object(${sql.join(pairs, sql`, `)}) as data, ${domainWorksSql} as domain_works
+      select ${jsonObject(pairs)} as data, ${domainWorksSql} as domain_works
     ), fingerprinted as materialized (
       select data, domain_works, encode(sha256(convert_to(data::text || domain_works::text, 'UTF8')), 'hex') as fingerprint from dataset
     )
@@ -273,7 +275,7 @@ export function snapshotQuery(table: string, ids: string[]): SQL {
       ids.map((id) => sql`${id}::uuid`),
       sql`, `,
     )})), '[]'::jsonb),
-    'references', jsonb_build_object(${sql.join(pairs, sql`, `)})
+    'references', ${jsonObject(pairs)}
   ) as data`;
 }
 export async function loadSnapshot(table: string, ids: string[]) {

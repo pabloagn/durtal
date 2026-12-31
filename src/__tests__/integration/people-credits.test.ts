@@ -13,6 +13,8 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "@/lib/db/schema";
+import { atomic } from "@/lib/db/atomic";
+import { creditStatements, getPersonHref, personTelevision, showPortraits } from "@/lib/shows/people";
 import { CREDIT_ROLES } from "@/lib/catalogue/credits";
 
 const url = process.env.DURTAL_PEOPLE_TEST_DATABASE_URL;
@@ -68,6 +70,7 @@ import {
   getAuthors,
   createAuthor,
   findOrCreateAuthor,
+  searchAuthorsLite,
   getAuthorCount,
   getAuthorBySlug,
   deleteAuthor,
@@ -121,6 +124,7 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     });
   }
   it("installs every scoped role and preserves legacy author identity", async () => {
+    await c`select ensure_show_roles()`;
     const roles =
       await c`select id,kind,level,label,legacy_role from credit_roles`;
     for (const role of CREDIT_ROLES)
@@ -224,7 +228,7 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     await deleteAuthor(lone.id);
     expect(await getPerson(lone.id)).toBeFalsy();
     // With credits, the shared path refuses and nothing changes
-    await expect(deleteAuthor(director.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
+    await expect(deleteAuthor(director.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
     expect((await getPerson(director.id))?.id).toBe(director.id);
   });
   it("the People timeline counts works in every collection, as the table does", async () => {
@@ -439,6 +443,10 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
       const settled = await results;
       expect(settled.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect(settled.filter((r) => r.status === "rejected")).toHaveLength(1);
+      const rejected = settled.find((result): result is PromiseRejectedResult => result.status === "rejected")!;
+      expect(await actionResult(() => Promise.reject(rejected.reason))).toEqual({
+        ok: false, error: "Credits changed while saving; reload before trying again",
+      });
       const saved =
         level === "edition"
           ? await getEditionCredits(editionId)
@@ -570,9 +578,9 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
       { personId: p.id, roleId: "book.author" },
     ]);
     await c`insert into comments(entity_type,entity_id,content_html) values ('author',${p.id},'<p>Preserve</p>')`;
-    await expect(deletePerson(p.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
+    await expect(deletePerson(p.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
     // A book person with a film credit gets the credits sentence too (SLN-1168)
-    expect(await actionResult(() => deleteAuthor(p.id))).toEqual({ ok: false, error: "Remove their film, painting and perfume credits first." });
+    expect(await actionResult(() => deleteAuthor(p.id))).toEqual({ ok: false, error: "Remove their film, painting, perfume and show credits first." });
     expect(await getPerson(p.id)).toBeDefined();
     expect(
       await c`select * from comments where entity_id=${p.id}`,
@@ -636,6 +644,65 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
         await c`select target_id from harmonization_redirects where source_id=${source.id}`
       )[0].target_id,
     ).toBe(target.id);
+  });
+  it("links show credits only by provider identity and keeps deliberate People merges on refresh", async () => {
+    const existing = await person("Jordan Smith", ["book"]);
+    const show = async (tmdbId: number) => {
+      const [{ id }] = await c`insert into works(title,slug,kind,original_language)
+        values ('Show',${"tmdb-" + tmdbId},'show',null) returning id`;
+      await c`insert into show_details(work_id,tmdb_id,data,personal)
+        values (${id}, ${tmdbId}, ${JSON.stringify({ id: tmdbId, episodes: [], credits: [] })},
+          ${JSON.stringify({ log: { showId: id, events: [] } })})`;
+      return id as string;
+    };
+    const [first, second] = [await show(900), await show(901)];
+    const actor = { id: 50, name: "Jordan Smith", photo: "/fine.jpg", job: "Actor" };
+    const namesake = { ...actor, id: 51 };
+    const set = (workId: string, cast: typeof actor[]) => atomic((d) => creditStatements(workId, cast, d));
+    const credits = [actor, { ...actor, job: "Writer" }, { ...actor, job: "Guest Star" }, namesake];
+    await set(first, credits);
+    const before = await getWorkCredits(first);
+    expect(before.map((row) => row.roleId)).toEqual(["show.cast", "show.writer", "show.cast"]);
+    const id = before[0].personId!;
+    const other = before[2].personId!;
+    expect(new Set([id, existing.id, other]).size).toBe(3);
+    expect((await getPerson(id))?.domains.map((row) => row.kind)).toEqual(["show"]);
+    expect((await findOrCreateAuthor(actor.name)).id).toBe(existing.id);
+    const options = await searchAuthorsLite(actor.name, true);
+    expect(options.find((choice) => choice.id === id)?.tvCredit).toBe("Show · TMDB 50");
+    expect(options.find((choice) => choice.id === other)?.tvCredit).toBe("Show · TMDB 51");
+    expect((await showPortraits([id])).get(id)).toContain("/w185/fine.jpg");
+    await set(second, [actor]);
+    await set(first, credits);
+    expect((await getWorkCredits(first)).map((r) => r.id)).toEqual(before.map((r) => r.id));
+    expect((await getWorkCredits(second))[0].personId).toBe(id);
+    expect((await getPersonMergePreview(id, other)).blockers.join(" ")).toContain("TMDB");
+    expect(await getPersonDeletionRefusal(id)).toContain("2 shows");
+    await c`update authors set is_favourite=true where id=${id}`;
+    await mergeAuthors(id, existing.id);
+    expect((await getPerson(existing.id))?.isFavourite).toBe(true);
+    await set(first, [actor]);
+    expect((await getWorkCredits(first)).map((r) => r.personId)).toEqual([existing.id]);
+    expect((await getWorkCredits(second))[0].personId).toBe(existing.id);
+    expect((await getPerson(existing.id))?.domains.map((row) => row.kind).sort()).toEqual(["book", "show"]);
+    expect(await getPersonHref(actor.id)).toBe(`/people/${existing.slug}`);
+    expect((await personTelevision(existing.id))?.byShow.size).toBe(2);
+    await c`update show_details set archived=true`;
+    expect((await personTelevision(existing.id))?.byShow.size).toBe(0);
+    expect(await getPersonWorkCredits(existing.id)).toEqual([]);
+    expect(await getPersonCredits(existing.id)).toEqual([]);
+    expect(await getPersonRoles([existing.id])).toEqual({});
+    expect(await getPersonWorkCountsByKind([existing.id])).toEqual({});
+    expect(await getAuthors({ filters: { collections: ["show"] } })).toEqual([]);
+    expect((await getPeople({ domain: "show" })).rows).toEqual([]);
+    expect((await getPeopleFilterOptions()).collections.some((row) => row.kind === "show")).toBe(false);
+    expect(await getPersonDeletionRefusal(existing.id)).toContain("2 shows");
+    await c`update show_details set archived=false`;
+    expect((await getPersonWorkCountsByKind([existing.id]))[existing.id]).toEqual({ show: 2 });
+    expect((await getPersonWorkCredits(existing.id)).map((r) => r.workId).sort()).toEqual([first, second].sort());
+    await c`update authors set slug=null where id=${existing.id}`;
+    expect(await getPersonHref(actor.id)).toBe(`/people/${existing.id}`);
+    expect((await getAuthorBySlug(existing.id))?.id).toBe(existing.id);
   });
   it("routes legacy author merges through the same credit-preserving transaction", async () => {
     const source = await person("One person", ["book", "film"]);
@@ -729,7 +796,7 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     await replaceWorkCredits(work.painting, [{ personId: p.id, roleId: "painting.painter" }]);
     await replaceWorkCredits(work.perfume, [{ personId: p.id, roleId: "perfume.perfumer" }]);
     expect(await getPersonDeletionRefusal(p.id)).toBe("Credited on 2 films, 1 painting and 1 perfume. Remove those credits first.");
-    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
+    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
     expect(await getPerson(p.id)).toBeDefined();
     expect(await getWorkCredits(work.book)).toHaveLength(1);
   });
@@ -737,7 +804,7 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     const p = await person("Concurrent credit", ["book", "film"]);
     expect(await getPersonDeletionRefusal(p.id)).toBeNull();
     await replaceWorkCredits(work.film, [{ personId: p.id, roleId: "film.director" }]);
-    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
+    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
     expect(await getPerson(p.id)).toBeDefined();
     expect(await getWorkCredits(work.film)).toHaveLength(1);
   });
@@ -763,8 +830,8 @@ describe.skipIf(!url)("shared people and domain-scoped credits", () => {
     await c`insert into art_object_credits(object_id,person_id) values (${object.id},${p.id})`;
     await c`insert into perfume_variant_perfumers(variant_id,person_id) values (${variant.id},${p.id})`;
     expect(await getPersonDeletionRefusal(p.id)).toBe("Credited on 1 painting and 1 perfume. Remove those credits first.");
-    await expect(deletePerson(p.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
-    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting and perfume credits first.");
+    await expect(deletePerson(p.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
+    await expect(deleteAuthor(p.id)).rejects.toThrow("Remove their film, painting, perfume and show credits first.");
     expect(await getPerson(p.id)).toBeDefined();
     expect(await c`select id from art_object_credits where person_id=${p.id}`).toHaveLength(1);
     expect(await c`select id from perfume_variant_perfumers where person_id=${p.id}`).toHaveLength(1);

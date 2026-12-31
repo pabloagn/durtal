@@ -238,3 +238,4 @@ export * from "./reading-import-rows";
 export { ebookMatchCandidates } from "./ebook-match";
 export * from "./reader-tracking";
 export { ebookUploadCapacity, ebookUploadOperations } from "./ebook-upload";
+export * from "./shows";

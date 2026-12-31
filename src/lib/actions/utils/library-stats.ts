@@ -1,5 +1,6 @@
 import { and, asc, count, countDistinct, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { createReadBatch } from "@/lib/db/read-query-batch";
 import { editions, instances, workAuthors, works } from "@/lib/db/schema";
 import { bookCondition } from "@/lib/catalogue/book-boundary";
 import { WORK_AUTHOR_ROLES } from "@/lib/types";
@@ -84,33 +85,34 @@ export function libraryStatsReads({ shelf = 8 }: { shelf?: number } = {}) {
   const topRatedIds = db.select({ id: works.id }).from(works)
     .where(and(bookCondition, isNotNull(works.rating)))
     .orderBy(...topRatedOrder).limit(shelf);
+  const reads = createReadBatch();
   const library = Promise.all([
-    db.select({ count: count() }).from(works).where(bookCondition),
-    db.select({ count: count() }).from(editions),
-    db.select({ count: count() }).from(instances),
+    reads.read(db.select({ count: count() }).from(works).where(bookCondition)),
+    reads.read(db.select({ count: count() }).from(editions)),
+    reads.read(db.select({ count: count() }).from(instances)),
     // People who wrote a book, as Statistics counts them: a person with no
     // book yet isn't one (SLN-1184)
-    db.select({ count: countDistinct(workAuthors.authorId) }).from(workAuthors)
+    reads.read(db.select({ count: countDistinct(workAuthors.authorId) }).from(workAuthors)
       .innerJoin(works, eq(works.id, workAuthors.workId))
-      .where(and(bookCondition, inArray(workAuthors.role, [...WORK_AUTHOR_ROLES]))),
+      .where(and(bookCondition, inArray(workAuthors.role, [...WORK_AUTHOR_ROLES])))),
     // Recent additions, in the library's newest-first order (SLN-1070)
-    db.query.works.findMany({
+    reads.read(db.query.works.findMany({
       where: bookCondition,
       orderBy: recentOrder,
       limit: shelf,
       extras: readingExtras,
       with: worksWith,
-    }),
+    })),
     // Top rated
-    db.query.works.findMany({
+    reads.read(db.query.works.findMany({
       where: inArray(works.id, topRatedIds),
       orderBy: topRatedOrder,
       limit: shelf,
       extras: readingExtras,
       with: worksWith,
-    }),
+    })),
     // For recent authors: get more works so we can extract unique authors
-    db.query.works.findMany({
+    reads.read(db.query.works.findMany({
       where: bookCondition,
       orderBy: recentOrder,
       limit: 40,
@@ -136,7 +138,7 @@ export function libraryStatsReads({ shelf = 8 }: { shelf?: number } = {}) {
           orderBy: [asc(workAuthors.sortOrder), asc(workAuthors.authorId)],
         },
       },
-    }),
+    })),
   ]).then(([
     [workCount],
     [editionCount],

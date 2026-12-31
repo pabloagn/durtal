@@ -1,3 +1,4 @@
+import { showImage } from "@/lib/shows/image";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
@@ -21,16 +22,19 @@ export async function loadRelatedTiles(
     kind: HomeKind;
     slug: string | null;
     title: string;
-    createdAt: Date;
+    createdAt: Date | string;
     rating: number | null;
     creators: string | null;
     imageKey: string | null;
     tone: string | null;
+    showPoster: string | null;
+    showYear: number | null;
     date: CatalogueDate | null;
   }>(
     await db.execute(sql`
     select w.id,w.kind,w.slug,w.title,w.created_at as "createdAt",w.rating,
       coalesce(h.names,c.names) as creators,
+      coalesce(tv.personal->>'poster',tv.data->>'poster') as "showPoster", w.original_year as "showYear",
       coalesce(m.thumbnail_s3_key,m.s3_key) as "imageKey",
       m.color_palette->'dominant'->>'hex' as tone,
       case when d.id is not null then jsonb_build_object('precision',d.precision,
@@ -38,6 +42,7 @@ export async function loadRelatedTiles(
         'end',case when d.end_year is not null then jsonb_build_object('year',d.end_year,'month',d.end_month,'day',d.end_day) end,
         'approximate',d.approximate,'label',d.label) end as date
     from works w
+    left join show_details tv on tv.work_id=w.id
     left join film_details f on f.work_id=w.id and w.kind='film'
     left join perfume_details p on p.work_id=w.id and w.kind='perfume'
     left join painting_details a on a.work_id=w.id and w.kind='painting'
@@ -47,7 +52,7 @@ export async function loadRelatedTiles(
         select coalesce(nullif(btrim(c.credited_as),''),a.name) as name,min(c.sort_order) as position
         from work_credits c left join authors a on a.id=c.person_id
         where c.work_id=w.id and c.role_id=case w.kind
-          when 'film' then 'film.director' when 'perfume' then 'perfume.perfumer' when 'painting' then 'painting.painter' end
+          when 'film' then 'film.director' when 'perfume' then 'perfume.perfumer' when 'painting' then 'painting.painter' when 'show' then 'show.creator' end
         group by coalesce(nullif(btrim(c.credited_as),''),a.name)
       ) people
     ) c on true
@@ -65,7 +70,7 @@ export async function loadRelatedTiles(
     where w.id in (${sql.join(
       ids.map((id) => sql`${id}::uuid`),
       sql`, `,
-    )}) and w.kind<>'book'
+    )}) and w.kind<>'book' and (w.kind<>'show' or not tv.archived)
   `),
   );
   return new Map(
@@ -76,11 +81,13 @@ export async function loadRelatedTiles(
         title: row.title,
         href: `${WORK_DOMAINS[row.kind].basePath}/${row.slug ?? row.id}`,
         creators: row.creators,
-        date: catalogueDateYears(row.date),
-        imageUrl: row.imageKey ? mediaUrl(row.imageKey) : null,
+        date: row.kind === "show" ? row.showYear?.toString() ?? null : catalogueDateYears(row.date),
+        imageUrl: row.kind === "show" ? showImage(row.showPoster) || null : row.imageKey ? mediaUrl(row.imageKey) : null,
         tone: row.tone,
         rating: row.rating,
-        createdAt: row.createdAt,
+        // Raw Drizzle queries can return timestamp strings. The dashboard
+        // compares these with typed Date fields from the other collections.
+        createdAt: new Date(row.createdAt),
       },
     ]),
   );

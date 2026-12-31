@@ -19,6 +19,9 @@ import { useIsMac } from "@/components/shortcuts/kbd";
  */
 export function Sidebar({
   width,
+  desktopWidth = width,
+  compactWidth = width,
+  widthMotionReady = true,
   onWidthChange,
   onToggle,
   onCommandPalette,
@@ -27,6 +30,9 @@ export function Sidebar({
   onDrawerClose,
 }: {
   width: number;
+  desktopWidth?: number;
+  compactWidth?: number;
+  widthMotionReady?: boolean;
   onWidthChange: (width: number) => void;
   onToggle: () => void;
   onCommandPalette: () => void;
@@ -104,12 +110,12 @@ export function Sidebar({
       aria-label="Main navigation"
       // The drawer shows at once when it opens (so it can take focus) and
       // hides after it slides out
-      className={`bg-bg-secondary docked:glass-bar docked:bg-transparent fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[85vw] flex-col border-r border-glass-border print:hidden docked:visible docked:z-40 docked:w-(--sidebar-w) docked:max-w-none docked:translate-x-0 ${
+      className={`sidebar-responsive-width bg-bg-secondary docked:glass-bar docked:bg-transparent fixed left-0 top-0 z-50 flex h-dvh w-64 max-w-[85vw] flex-col border-r border-glass-border print:hidden docked:visible docked:z-40 docked:w-(--sidebar-w) docked:max-w-none docked:translate-x-0 ${
         drawerOpen
           ? "visible translate-none transition-[width,translate]"
           : "invisible -translate-x-full transition-[width,translate,visibility]"
-      } ${dragging ? "transition-none" : "duration-200"}`}
-      style={{ "--sidebar-w": `${width}px` } as React.CSSProperties}
+      } ${dragging || !widthMotionReady ? "transition-none" : "duration-200"}`}
+      style={{ "--sidebar-w-desktop": `${desktopWidth}px`, "--sidebar-w-compact": `${compactWidth}px` } as React.CSSProperties}
     >
       {/* The toggle stays in the same icon column in both desktop states. */}
       <div className="flex h-14 shrink-0 items-center gap-2 overflow-hidden px-5 font-serif text-2xl docked:pl-1.5 docked:pr-3">
@@ -167,7 +173,7 @@ export function Sidebar({
           <CapAligned height={14} className="w-4">
             <Search className="mx-auto h-3.5 w-3.5" strokeWidth={1.5} />
           </CapAligned>
-          <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>Search...</span>
+          <span className={`sidebar-label flex-1 docked:flex-initial ${rail ? "docked:invisible" : ""}`}>Search...</span>
           {/* A touch screen has no keyboard shortcut, held sideways too (SLN-1149) */}
           <kbd
             className={`ml-auto hidden font-mono text-micro text-fg-secondary ${
@@ -198,16 +204,12 @@ export function Sidebar({
                   data-tooltip={rail ? label : undefined}
                   {...shortcutProps(go ? `g then ${go.key}` : undefined)}
                   data-tooltip-side="right"
-                  className={`flex min-h-11 docked:min-h-0 min-w-11 items-center gap-2.5 rounded-sm px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 docked:h-[38px] docked:pointer-coarse:h-11 ${
-                    isActive
-                      ? "bg-selection-bg/80 text-fg-primary border border-accent-primary/10"
-                      : "text-fg-secondary border border-transparent hover:bg-bg-tertiary/50 hover:text-fg-primary"
-                  }`}
+                  className="sidebar-link"
                 >
                   <CapAligned height={16} className="w-4">
                     <Icon className="h-4 w-4" strokeWidth={1.5} />
                   </CapAligned>
-                  <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>
+                  <span className={`sidebar-label flex-1 docked:flex-initial ${rail ? "docked:invisible" : ""}`}>
                     {label}
                   </span>
                 </Link>

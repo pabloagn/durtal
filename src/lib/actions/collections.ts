@@ -1,9 +1,11 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { createReadBatch } from "@/lib/db/read-query-batch";
 import { atomic } from "@/lib/db/atomic";
 import {
   addMembers,
@@ -20,7 +22,8 @@ import {
   works,
   media,
 } from "@/lib/db/schema";
-import { POSTER_ORDER, coverEditionFirst, posterFirst, workCoverSql } from "@/lib/library/filter-conditions";
+import { catalogueArtworkSql } from "@/lib/catalogue/artwork-sql";
+import { POSTER_ORDER, coverEditionFirst, posterFirst } from "@/lib/library/filter-conditions";
 import { WORK_KINDS, type WorkKind } from "@/lib/catalogue/kinds";
 import { textContains, textSearchCondition } from "@/lib/actions/utils/text-search";
 import { eq, asc, desc, count, ilike, or, sql, inArray, and } from "drizzle-orm";
@@ -63,16 +66,17 @@ function collectionTallySql() {
   const id = sql.raw(`"collections"."id"`);
   return sql<MemberTally | string>`(select json_build_object(
       'editions', ed.editions, 'byEdition', ed.works, 'books', wh.books,
-      'films', wh.films, 'perfumes', wh.perfumes, 'paintings', wh.paintings)
+      'films', wh.films, 'perfumes', wh.perfumes, 'paintings', wh.paintings, 'shows', wh.shows)
     from (select count(*)::int as editions, count(distinct e.work_id)::int as works
           from collection_editions ce join editions e on e.id = ce.edition_id
           where ce.collection_id = ${id}) ed,
       (select count(*) filter (where w.kind = 'book')::int as books,
               count(*) filter (where w.kind = 'film')::int as films,
               count(*) filter (where w.kind = 'perfume')::int as perfumes,
-              count(*) filter (where w.kind = 'painting')::int as paintings
+              count(*) filter (where w.kind = 'painting')::int as paintings,
+              count(*) filter (where w.kind = 'show')::int as shows
           from collection_works cw join works w on w.id = cw.work_id
-          where cw.collection_id = ${id} and not exists (
+          where cw.collection_id = ${id} and ${visibleWork(sql`cw.work_id`)} and not exists (
             select 1 from collection_editions ce2 join editions e2 on e2.id = ce2.edition_id
             where ce2.collection_id = ${id} and e2.work_id = cw.work_id)) wh)`;
 }
@@ -96,7 +100,7 @@ const COLLECTION_SORTS: readonly CollectionSort[] = ["name", "recent", "size"];
 
 /** Every member row, editions and whole works, for the Size sort */
 const memberCount = sql`((select count(*) from collection_editions ce where ce.collection_id = "collections"."id")
-  + (select count(*) from collection_works cw where cw.collection_id = "collections"."id"))`;
+  + (select count(*) from collection_works cw where cw.collection_id = "collections"."id" and ${visibleWork(sql`cw.work_id`)}))`;
 
 export async function getCollections(pagination?: {
   limit: number;
@@ -182,6 +186,7 @@ export async function getCollection(id: string) {
         },
       },
       collectionWorks: {
+        where: (cw) => visibleWork(cw.workId),
         orderBy: [
           asc(collectionWorks.sortOrder),
           asc(collectionWorks.addedAt),
@@ -406,11 +411,18 @@ export async function searchWorksForCollection(search: string, kind: WorkKind, l
   // Each query word may match the title or a creator: every name form of an
   // author, director, perfumer or painter, or the credited text of a credit
   // with no person ("huysmans damned" finds "The Damned").
-  const searchText = sql`concat_ws(' ', search_normalize(w.title),
+  const searchText = sql`concat_ws(' ', search_normalize(w.title), search_normalize(w.original_title),
     (select string_agg(a.search_text, ' ') from work_authors wa join authors a on a.id=wa.author_id where wa.work_id=w.id),
     (select string_agg(coalesce(a.search_text, search_normalize(c.credited_as)), ' ') from work_credits c left join authors a on a.id=c.person_id
-      where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter')))`;
-  const match = value ? textSearchCondition(searchText, value) : undefined;
+      where c.work_id=w.id and (c.role_id in ('film.director','perfume.perfumer','painting.painter') or c.role_id like 'show.%')))`;
+  const match = value ? textSearchCondition(sql`h.hay`, value) : undefined;
+  // The search text is built once per work (a materialized step: every query
+  // word reads it, some twice), as the quick search does (SLN-1362)
+  const scope = sql`w.kind=${k} ${k === "show" ? sql`and exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived)` : sql``}`;
+  const found = match
+    ? sql`with h as materialized (select w.id, w.kind, w.title, ${searchText} as hay from works w where ${scope})
+      select h.id, h.kind, h.title from h where ${match}`
+    : sql`select w.id, w.kind, w.title from works w where ${scope}`;
   return rows<{
     workId: string;
     kind: WorkKind;
@@ -422,11 +434,11 @@ export async function searchWorksForCollection(search: string, kind: WorkKind, l
       coalesce(
         (select string_agg(a.name, ' & ' order by wa.sort_order, a.id) from work_authors wa join authors a on a.id=wa.author_id where wa.work_id=w.id),
         (select string_agg(coalesce(a.name, c.credited_as), ' & ' order by c.sort_order, c.id) from work_credits c left join authors a on a.id=c.person_id
-          where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter') and coalesce(a.name, c.credited_as) is not null)
+          where c.work_id=w.id and c.role_id in ('film.director','perfume.perfumer','painting.painter','show.creator') and coalesce(a.name, c.credited_as) is not null)
       ) as creators,
-      ${workCoverSql(sql`w.id`)} as "imageS3Key"
-      from works w where w.kind=${k} ${match ? sql`and ${match}` : sql``}
-      order by lower(w.title), w.id limit ${size}`),
+      ${catalogueArtworkSql(sql`w.id`)} as "imageS3Key"
+      from (select * from (${found}) choices order by lower(choices.title), choices.id limit ${size}) w
+      order by lower(w.title), w.id`),
   );
 }
 
@@ -443,7 +455,7 @@ async function collectionAddRecency(): Promise<Map<string, number>> {
       select collection_id, (extract(epoch from max(added_at)) * 1000)::float8 as last_added from (
         select collection_id, added_at from collection_editions
         union all
-        select collection_id, added_at from collection_works
+        select collection_id, added_at from collection_works cw where ${visibleWork(sql`cw.work_id`)}
       ) members group by collection_id`),
   );
   return new Map(rows.map((row) => [row.collection_id, Number(row.last_added)]));
@@ -505,7 +517,7 @@ export async function getCollectionSelection(
       ? db
           .select({ id: works.id, title: works.title, kind: works.kind })
           .from(works)
-          .where(inArray(works.id, wids))
+          .where(and(inArray(works.id, wids), visibleWork(works.id)))
       : [],
     none
       ? []
@@ -523,7 +535,7 @@ export async function getCollectionSelection(
       : db
           .select({ collectionId: collectionWorks.collectionId, workId: collectionWorks.workId })
           .from(collectionWorks)
-          .where(chosenWorks),
+          .where(and(chosenWorks, visibleWork(collectionWorks.workId))),
   ]);
   return {
     collections: byAddRecency(cols, lastAdded).map((c) => ({
@@ -659,8 +671,8 @@ export async function getCollectionCoverPreviews(collectionIds: string[]) {
         coalesce(e.thumbnail_s3_key,e.cover_s3_key,${poster(sql`e.work_id`)}) as cover
       from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=any(${idArray(ids)})
       union all
-      select cw.collection_id,cw.sort_order,cw.added_at,cw.work_id,${workCoverSql(sql`cw.work_id`)}
-      from collection_works cw where cw.collection_id=any(${idArray(ids)})
+      select cw.collection_id,cw.sort_order,cw.added_at,cw.work_id,${catalogueArtworkSql(sql`cw.work_id`)}
+      from collection_works cw where cw.collection_id=any(${idArray(ids)}) and ${visibleWork(sql`cw.work_id`)}
         and not exists(select 1 from collection_editions ce join editions e on e.id=ce.edition_id where ce.collection_id=cw.collection_id and e.work_id=cw.work_id)
     ) members where cover is not null
   ) previews where position<=4 order by collection_id,position`, { jit: false });
@@ -674,8 +686,9 @@ export async function getCollectionsForWork(workId: string) {
   z.string().uuid().parse(workId);
   // One wave (SLN-1163): the collections are found by the same two
   // memberships the page lists, in subqueries, not after them
+  const reads = createReadBatch();
   const [memberships, asWork, found] = await Promise.all([
-    db
+    reads.read(db
       .select({
         collectionId: collectionEditions.collectionId,
         editionId: editions.id,
@@ -684,15 +697,15 @@ export async function getCollectionsForWork(workId: string) {
       })
       .from(collectionEditions)
       .innerJoin(editions, eq(editions.id, collectionEditions.editionId))
-      .where(eq(editions.workId, workId)),
+      .where(eq(editions.workId, workId))),
     // Collections that hold the work itself, with no edition chosen
-    db
+    reads.read(db
       .select({ collectionId: collectionWorks.collectionId })
       .from(collectionWorks)
-      .where(eq(collectionWorks.workId, workId)),
-    db.query.collections.findMany({
+      .where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId)))),
+    reads.read(db.query.collections.findMany({
       where: or(
-        inArray(collections.id, db.select({ id: collectionWorks.collectionId }).from(collectionWorks).where(eq(collectionWorks.workId, workId))),
+        inArray(collections.id, db.select({ id: collectionWorks.collectionId }).from(collectionWorks).where(and(eq(collectionWorks.workId, workId), visibleWork(collectionWorks.workId)))),
         inArray(
           collections.id,
           db
@@ -709,7 +722,7 @@ export async function getCollectionsForWork(workId: string) {
       ],
       with: { media: activeArtwork },
       extras: { tally: collectionTallySql().as("tally") },
-    }),
+    })),
   ]);
   return found.map((collection) => ({
     ...counted(collection),

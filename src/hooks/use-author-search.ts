@@ -6,6 +6,7 @@ import { searchAuthorsLite } from "@/lib/actions/authors";
 export interface AuthorOption {
   id: string;
   name: string;
+  tvCredit?: string | null;
 }
 
 /**
@@ -13,7 +14,7 @@ export interface AuthorOption {
  * the database is searchable; nothing is preloaded. A blank query returns no
  * results. Answers to an older query never replace a newer one.
  */
-export function useAuthorSearch(query: string, delayMs = 250) {
+export function useAuthorSearch(query: string, delayMs = 250, forMerge = false) {
   const [results, setResults] = useState<AuthorOption[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
@@ -29,7 +30,7 @@ export function useAuthorSearch(query: string, delayMs = 250) {
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
-        const rows = await searchAuthorsLite(trimmed);
+        const rows = await searchAuthorsLite(trimmed, forMerge);
         if (!stale) setResults(rows);
       } catch {
         if (!stale) setResults([]);
@@ -42,7 +43,7 @@ export function useAuthorSearch(query: string, delayMs = 250) {
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, delayMs]);
+  }, [query, delayMs, forMerge]);
 
   return { results, isSearching };
 }

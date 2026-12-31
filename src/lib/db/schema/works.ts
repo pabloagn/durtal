@@ -80,13 +80,13 @@ export const works = pgTable("works", {
   // when their complete domain adapters and compatibility tests are ready, in
   // step with WORK_DOMAINS (src/lib/catalogue/domains.ts): this is the only
   // write guard.
-  check("works_kind_enabled_check", sql`${t.kind} IN ('book', 'perfume', 'film', 'painting')`),
+  check("works_kind_enabled_check", sql`${t.kind}::text IN ('book', 'perfume', 'film', 'painting', 'show')`),
   // The target of composite keys that tie a row to a work of one kind
   // (work_relations); the id alone is already unique
   unique("works_id_kind_unique").on(t.id, t.kind),
   check("works_book_series_check", sql`${t.kind} = 'book' OR (${t.seriesId} IS NULL AND ${t.seriesName} IS NULL AND ${t.seriesPosition} IS NULL)`),
   check("works_nonbook_lifecycle_check", sql`${t.kind} = 'book' OR (${t.catalogueStatus} = 'tracked' AND ${t.acquisitionPriority} = 'none' AND NOT ${t.isRare} AND ${t.huntAssessedOn} IS NULL)`),
-  check("works_original_title_check", sql`${t.originalTitle} is null or (${t.kind} = 'book' and ${t.originalTitle} = btrim(${t.originalTitle}) and length(${t.originalTitle}) between 1 and 500)`),
+  check("works_original_title_check", sql`${t.originalTitle} is null or (${t.kind}::text in ('book', 'show') and ${t.originalTitle} = btrim(${t.originalTitle}) and length(${t.originalTitle}) between 1 and 500)`),
   check("works_language_domain_check", sql`(${t.kind}='book' and ${t.originalLanguage} is not null) or (${t.kind}<>'book' and ${t.originalLanguage} is null)`),
   index("works_catalogue_status_idx").on(t.catalogueStatus),
   index("works_series_id_idx").on(t.seriesId),

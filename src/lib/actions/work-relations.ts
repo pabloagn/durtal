@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { ExpectedActionError } from "@/lib/actions/expected-error";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -33,7 +34,7 @@ function workHref(kind: WorkKind, slug: string | null, id: string) {
 const creators = (work: SQL) => sql`coalesce(
   (select string_agg(a.name, ', ' order by wa.sort_order, wa.id) from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = ${work}),
   (select string_agg(coalesce(a.name, c.credited_as), ', ' order by c.sort_order, c.id) from work_credits c left join authors a on a.id = c.person_id
-    where c.work_id = ${work} and c.role_id in ('film.director', 'perfume.perfumer', 'painting.painter') and coalesce(a.name, c.credited_as) is not null)
+    where c.work_id = ${work} and c.role_id in ('film.director', 'perfume.perfumer', 'painting.painter', 'show.creator') and coalesce(a.name, c.credited_as) is not null)
 )`;
 
 export interface WorkRelationView {
@@ -138,7 +139,7 @@ export async function searchWorksForRelation(input: {
   const { query, kinds, excludeId } = z
     .object({
       query: z.string().trim().max(200),
-      kinds: z.array(z.enum(WORK_KINDS)).min(1).max(4),
+      kinds: z.array(z.enum(WORK_KINDS)).min(1).max(WORK_KINDS.length),
       excludeId: z.uuid(),
     })
     .parse(input);
@@ -149,7 +150,7 @@ export async function searchWorksForRelation(input: {
       where w.kind in (${sql.join(
         kinds.map((kind) => sql`${kind}`),
         sql`, `,
-      )}) and w.id <> ${excludeId}::uuid ${match ? sql`and ${match}` : sql``}
+      )}) and w.id <> ${excludeId}::uuid and ${visibleWork(sql`w.id`)} ${match ? sql`and ${match}` : sql``}
       order by lower(w.title), w.id limit 8`),
   );
   return rows;
@@ -213,6 +214,7 @@ const KIND_NAMES: Record<WorkKind, string> = {
   film: "a film",
   perfume: "a perfume",
   painting: "a painting",
+  show: "a show",
 };
 
 /**
@@ -227,7 +229,7 @@ export async function createWorkRelation(input: WorkRelationInput) {
   const ends = await db
     .select({ id: works.id, kind: works.kind, title: works.title })
     .from(works)
-    .where(sql`${works.id} in (${v.fromWorkId}::uuid, ${v.toWorkId}::uuid)`);
+    .where(sql`${works.id} in (${v.fromWorkId}::uuid, ${v.toWorkId}::uuid) and ${visibleWork(works.id)}`);
   const from = ends.find((w) => w.id === v.fromWorkId);
   const to = ends.find((w) => w.id === v.toWorkId);
   if (!from || !to) throw new ExpectedActionError("Work not found");

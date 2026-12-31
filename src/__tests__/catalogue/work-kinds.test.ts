@@ -19,8 +19,8 @@ describe("work domain boundaries", () => {
     (input) => expect(isWorkKind(input)).toBe(false),
   );
 
-  it("exposes every ready domain: books, perfumes, films and paintings", () => {
-    expect(DOMAIN_ORDER).toEqual(["book", "perfume", "film", "painting"]);
+  it("exposes every ready domain: books, perfumes, films, shows and paintings", () => {
+    expect(DOMAIN_ORDER).toEqual(["book", "perfume", "film", "show", "painting"]);
     expect(WORK_DOMAINS.book.basePath).toBe("/library");
   });
 
@@ -29,7 +29,7 @@ describe("work domain boundaries", () => {
     expect(createWorkSchema.parse({ ...book, kind: "book" }).kind).toBe("book");
   });
 
-  it.each(["film", "perfume", "painting", "novel", null])(
+  it.each(["film", "perfume", "painting", "show", "novel", null])(
     "rejects %j instead of silently creating a book",
     (kind) => {
       const result = createWorkSchema.safeParse({ ...book, kind });
@@ -55,7 +55,7 @@ describe("work domain boundaries", () => {
     expect(updateWorkSchema.parse({ rating: null })).toEqual({ rating: null });
   });
 
-  it.each(["film", "perfume", "painting"])(
+  it.each(["film", "perfume", "painting", "show"])(
     "rejects %s through the fast-track book path",
     (kind) => {
       const result = fastTrackBookSchema.safeParse({

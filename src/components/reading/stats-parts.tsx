@@ -36,7 +36,7 @@ export function hoursTile(hours: number): NumberTile {
 
 export function NumberTiles({ tiles }: { tiles: NumberTile[] }) {
   return (
-    <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4" data-stats-numbers="">
+    <dl className="number-tile-grid" data-stats-numbers="">
       {tiles.map((t) => (
         <div key={t.label} className="rounded-sm border border-glass-border bg-bg-secondary px-4 py-4">
           <dd className="type-stat text-fg-primary tabular-nums">

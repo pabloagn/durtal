@@ -1,3 +1,4 @@
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { sql } from "drizzle-orm";
 
 /**
@@ -73,7 +74,7 @@ export function shownMembers(id: string) {
       from collection_editions ce where ce.collection_id=${id}::uuid
     union all
     select 'work'::text, cw.work_id, cw.sort_order, cw.added_at
-      from collection_works cw where cw.collection_id=${id}::uuid
+      from collection_works cw where cw.collection_id=${id}::uuid and ${visibleWork(sql`cw.work_id`)}
       and not exists(select 1 from collection_editions ce join editions e on e.id=ce.edition_id
         where ce.collection_id=${id}::uuid and e.work_id=cw.work_id)
   ) members`;

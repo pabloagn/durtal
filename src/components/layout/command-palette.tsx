@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import {
   Building2,
+  CheckCheck,
   MapPin,
   Search,
   Keyboard,
@@ -44,7 +45,7 @@ import { useStopTimer } from "@/components/reading/timer-chip";
 import { getOpenReadings } from "@/lib/actions/reading";
 import { paletteReadingItems, queryNamesATitle, type PaletteOpenReading } from "@/lib/reading/palette";
 import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
-import { mediaUrl } from "@/lib/s3/media-url";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { PaletteEbookReadAction } from "@/components/ebooks/catalogue-read-action";
 import { ebookPaletteGroup } from "@/lib/ebooks/palette-group";
 import type { WorkEbookDTO } from "@/lib/ebooks/catalogue-dto";
@@ -130,7 +131,7 @@ function ResultThumb({ src, name, kind }: { src: string | null; name: string; ki
       >
         {shown ? (
           <FadeImage
-            src={mediaUrl(shown)}
+            src={catalogueArtwork(shown)}
             alt=""
             loading="lazy"
             decoding="async"
@@ -259,6 +260,12 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
     recent: recentEbook === undefined ? recentFromQuery : recentEbook,
     emptyQuery: !trimmed,
   });
+  function watchShow(target: { id: number; revision: number }) {
+    onOpenChange(false);
+    void import("@/components/shows/save")
+      .then(({ watchFromPalette }) => watchFromPalette(target, () => router.refresh()))
+      .catch(() => navigate("/shows/tmdb-" + target.id));
+  }
   function readEbook(path: string) {
     const href = readerEntryHref(path, returnDestination);
     if (!href) return;
@@ -428,9 +435,9 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
       />
 
       {/* Palette */}
-      <div className="absolute left-1/2 top-[20%] w-full max-w-xl -translate-x-1/2 px-4">
+      <div className="absolute left-1/2 top-[20%] w-full max-w-xl -translate-x-1/2 px-4 pointer-coarse:top-[max(1rem,env(safe-area-inset-top))]">
         <Command
-          className="glass relative overflow-hidden"
+          className="glass relative overflow-hidden pointer-coarse:bg-bg-secondary"
           shouldFilter={false}
           value={selected}
           onValueChange={setSelected}
@@ -442,6 +449,13 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || isComposing(event.nativeEvent)) return;
             const workId = selected.startsWith("work:") ? selected.slice(5) : null;
+            const show = results.works.find((work) => work.id === workId)?.show;
+            if (show) {
+              event.preventDefault();
+              event.stopPropagation();
+              watchShow(show);
+              return;
+            }
             const path = workId ? ebookGroup.bookReaderPaths.get(workId) : null;
             if (!path || !readerEntryHref(path, returnDestination)) return;
             event.preventDefault();
@@ -473,7 +487,7 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
             )}
           </div>
 
-          <Command.List ref={listRef} className="max-h-96 overflow-y-auto p-2">
+          <Command.List ref={listRef} className="max-h-96 overflow-y-auto p-2 pointer-coarse:max-h-[min(24rem,calc(100dvh-8rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
             {smartFirst && smartGroup}
 
             {RESULT_KINDS.map((kind) => {
@@ -486,9 +500,9 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
                       key={work.id}
                       value={`work:${work.id}`}
                       onSelect={() => navigate(work.href)}
-                      // The Read link is for the pointer: the keys are told here
-                      aria-describedby={ebookGroup.bookReaderPaths.has(work.id) ? `palette-read-${work.id}` : undefined}
-                      className={ITEM_CLASS}
+                      // The option describes the keyboard equivalent of its pointer action.
+                      aria-describedby={work.show ? `palette-watch-${work.id}` : ebookGroup.bookReaderPaths.has(work.id) ? `palette-read-${work.id}` : undefined}
+                      className={work.show ? ITEM_CLASS + " max-sm:grid max-sm:grid-cols-[1.5rem_minmax(0,1fr)_auto] max-sm:gap-y-1" : ITEM_CLASS}
                     >
                       <ResultThumb src={work.cover} name={work.title} kind="book" />
                       {/* On a phone the author is a second line; both wrap in full */}
@@ -505,6 +519,28 @@ export function CommandPalette({ open, onOpenChange, recentEbook, readerReturnTo
                         <span className="shrink-0 text-xs tabular-nums text-fg-secondary">
                           {work.year}
                         </span>
+                      )}
+                      {work.show && (
+                        <>
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-hidden
+                            aria-label={`Mark ${work.title} as watched`}
+                            data-tooltip="Mark all aired episodes watched"
+                            className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-sm px-2 text-xs text-fg-secondary hover:bg-bg-tertiary hover:text-fg-primary max-sm:col-start-2 max-sm:col-end-4 max-sm:row-start-2 max-sm:justify-self-start max-sm:border max-sm:border-glass-border pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (work.show) watchShow(work.show);
+                            }}
+                          >
+                            <CheckCheck className="size-4" strokeWidth={1.5} />
+                            Mark watched
+                          </button>
+                          <span id={`palette-watch-${work.id}`} hidden>
+                            {mac ? "Command" : "Control"} Enter to mark all aired episodes watched
+                          </span>
+                        </>
                       )}
                       {work.kind === "book" && (
                         <PaletteEbookReadAction ebook={work.ebook ?? null} returnTo={returnDestination} onRead={() => onOpenChange(false)} />

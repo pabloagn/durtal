@@ -22,7 +22,7 @@ import { AddToCollectionDialog } from "@/components/books/add-to-collection-dial
 
 const work = "00000000-0000-4000-a000-000000000001";
 const edition = "00000000-0000-4000-a000-000000000011";
-const tally = { editions: 0, byEdition: 0, books: 0, films: 0, perfumes: 0, paintings: 0 };
+const tally = { editions: 0, byEdition: 0, books: 0, films: 0, perfumes: 0, paintings: 0, shows: 0 };
 const collection = (id: string, name: string) => ({ id, name, icon: null, tally, editionIds: [], workIds: [] });
 const decadents = "00000000-0000-4000-a000-000000000021";
 const decay = "00000000-0000-4000-a000-000000000022";

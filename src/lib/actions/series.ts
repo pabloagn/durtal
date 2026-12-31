@@ -494,29 +494,35 @@ export async function getSeriesSuggestionScope() {
 export async function searchWorksForSeries(query: string) {
   const q = z.string().max(200).parse(query).trim();
   if (!q) return [];
-  const titleHaystack = sql`search_normalize(${works.title} || ' ' || coalesce((select string_agg(a.name, ' ') from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = "works"."id"), ''))`;
-  return db
-    .select({
-      id: works.id,
-      title: works.title,
-      seriesId: works.seriesId,
-      seriesTitle: sql<
-        string | null
-      >`(select s.title from series s where s.id = "works"."series_id")`,
-      authors: sql<
-        string | null
-      >`(select string_agg(a.name, ' & ' order by wa.sort_order) from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = "works"."id")`,
-      // The book's cover, as on the series pages (qualified: a one-table
-      // select drops the table from a bare column, and the subqueries have their own ids)
-      cover: workCoverSql(sql`"works"."id"`),
-    })
-    .from(works)
-    .where(and(bookCondition, textSearchCondition(titleHaystack, q)))
-    .orderBy(
-      desc(textSearchRank(titleHaystack, sql`${works.title}`, q)),
-      asc(works.title),
-    )
-    .limit(30);
+  // The search text is built once per book (a materialized step: every query
+  // word and the rank read it), as the quick search does (SLN-1362)
+  const hay = sql`h.hay`;
+  const match = textSearchCondition(hay, q);
+  if (!match) return [];
+  return rows<{
+    id: string;
+    title: string;
+    seriesId: string | null;
+    seriesTitle: string | null;
+    authors: string | null;
+    cover: string | null;
+  }>(
+    await db.execute(sql`with h as materialized (
+        select w.id, w.title, w.series_id, search_normalize(w.title || ' ' || coalesce((select string_agg(a.name, ' ') from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = w.id), '')) as hay
+        from works w where w.kind = 'book'
+      ), found as (
+        select h.id, h.title, h.series_id, ${textSearchRank(hay, sql`h.title`, q)} as rank
+        from h where ${match}
+        order by rank desc, h.title, h.id
+        limit 30
+      )
+      select f.id, f.title, f.series_id as "seriesId",
+        (select s.title from series s where s.id = f.series_id) as "seriesTitle",
+        (select string_agg(a.name, ' & ' order by wa.sort_order) from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = f.id) as authors,
+        ${workCoverSql(sql`f.id`)} as cover
+      from found f
+      order by f.rank desc, f.title, f.id`),
+  );
 }
 
 /**

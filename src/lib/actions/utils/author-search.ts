@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { authors } from "@/lib/db/schema";
+import { bookPersonCondition } from "@/lib/catalogue/person-boundary";
 import { textSearchCondition, textSearchRank } from "./text-search";
 
 /**
@@ -35,7 +36,8 @@ export function authorSearchRank(query: string): SQL {
   return textSearchRank(haystack, sql`${authors.name}`, query);
 }
 
-/** Condition: the author's name equals `name`, ignoring accents, case and punctuation. */
+/** Typed book credits may reuse a book person. A matching TV performer
+ * is a namesake until the owner deliberately selects their identity. */
 export function authorNameEquals(name: string): SQL {
-  return sql`search_normalize(${authors.name}) = search_normalize(${name})`;
+  return sql`${bookPersonCondition} and search_normalize(${authors.name}) = search_normalize(${name})`;
 }

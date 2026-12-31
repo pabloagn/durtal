@@ -10,6 +10,7 @@ const NO_CREATORS: Record<WorkKind, string> = {
   book: "Unknown author",
   perfume: "Unknown house",
   film: "Director unknown",
+  show: "Creator unknown",
   painting: "Painter unknown",
 };
 

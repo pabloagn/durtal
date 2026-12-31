@@ -1,4 +1,5 @@
 import { parsePagination, pageHref, lastPage } from "@/lib/utils/pagination";
+import { showPortraits } from "@/lib/shows/people";
 import { favouritesOnly } from "@/lib/constants/favourites";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -197,7 +198,7 @@ async function AuthorsContent({
   // Authors with no portrait show some of their book covers instead
   // Cover previews, every card's roles and the Works column's counts: one
   // query each, never one per card
-  const [previews, rolesById, workCounts] = await Promise.all([
+  const [previews, rolesById, workCounts, portraits] = await Promise.all([
     getAuthorCoverPreviews(
       authors.filter((a) => !a.photoUrl && a.booksCount > 0).map((a) => a.id),
     ),
@@ -205,8 +206,10 @@ async function AuthorsContent({
     // The Works column and the cards count every collection's works, not
     // only books: per collection, each work once
     getPersonWorkCountsByKind(authors.map((a) => a.id)),
+    showPortraits(authors.filter((a) => !a.photoUrl).map((a) => a.id)),
   ]);
   for (const a of authors) {
+    a.photoUrl ??= portraits.get(a.id) || null;
     a.coverPreviews = previews[a.id] ?? [];
     a.roles = rolesById[a.id] ?? [];
     a.workCounts = workCounts[a.id] ?? {};

@@ -11,6 +11,7 @@ import { COVER_BLANK, CoverLetter } from "@/components/books/cover-letter";
 import { mediaCrop } from "@/lib/utils/media-style";
 import { collectionCountLine, EMPTY_COUNT_LINE } from "@/lib/collections/counts";
 import { CollectionCard, collectionPoster, type CollectionCardData } from "./collection-card";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 
 const VIEW = LIST_PREFERENCES.collections.view;
@@ -48,7 +49,8 @@ export function CollectionsViewSwitcher() {
 export function CollectionsView({
   collections,
 }: {
-  collections: { collection: CollectionCardData; covers: string[] }[];
+  /** Each card's icon comes drawn from the server, so the icon set stays off this page */
+  collections: { collection: CollectionCardData; covers: string[]; icon?: React.ReactNode }[];
 }) {
   const [view] = useCollectionsView();
   const [size] = useCollectionsSize();
@@ -70,7 +72,7 @@ export function CollectionsView({
                 src={poster ? mediaUrl(poster.thumbnailS3Key ?? poster.s3Key) : null}
                 crop={poster ? mediaCrop(poster) : null}
                 fallback={
-                  covers.length ? <CoverFan covers={covers.map((key) => mediaUrl(key))} /> : <span className={`absolute inset-0 ${COVER_BLANK}`}><CoverLetter title={collection.name} /></span>
+                  <CoverFan covers={covers.map(catalogueArtwork)} fallback={<span className={`absolute inset-0 ${COVER_BLANK}`}><CoverLetter title={collection.name} /></span>} />
                 }
               />
             ),
@@ -81,8 +83,8 @@ export function CollectionsView({
   return (
     <div className="@container">
       <div data-catalogue-grid="" data-grid-density={size} className={`grid gap-4 ${COL_CLASSES[size] ?? COL_CLASSES[GRID.fallback]}`}>
-        {collections.map(({ collection, covers }) => (
-          <CollectionCard key={collection.id} collection={collection} covers={covers} />
+        {collections.map(({ collection, covers, icon }) => (
+          <CollectionCard key={collection.id} collection={collection} covers={covers} icon={icon} />
         ))}
       </div>
     </div>

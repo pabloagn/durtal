@@ -22,15 +22,13 @@ import { LinkedBookMenu } from "./linked-book-menu";
 const CARD = "grid max-w-xl grid-cols-[5rem_minmax(0,1fr)] gap-x-4 rounded-sm border border-glass-border bg-bg-secondary p-4 @[340px]:grid-cols-[6rem_minmax(0,1fr)] @[480px]:grid-cols-[7rem_minmax(0,1fr)]";
 
 function CoverFrame({ book, title }: { book: LinkedBook | null; title: string }) {
+  const blank = <div className={`${COVER_BLANK} h-full`}><CoverLetter title={title} /></div>;
   return <div className="cover-shadow">
     <div className="relative aspect-[2/3] overflow-hidden rounded-sm bg-bg-tertiary" style={coverToneStyle(book?.coverTone)}>
       {book?.coverUrl ? <FadeImage src={withMediaWidth(book.coverUrl, 240)}
         srcSet={`${withMediaWidth(book.coverUrl, 240)} 240w, ${withMediaWidth(book.coverUrl, 400)} 400w`} sizes="112px"
-        alt="" loading="lazy" decoding="async" className="protected-image cover-image" style={mediaImageStyle(book.coverCrop)} />
-        : <div className={`${COVER_BLANK} h-full`}>
-          {/* Decoration: the title is in the card's text */}
-          <CoverLetter title={title} />
-        </div>}
+        alt="" loading="lazy" decoding="async" className="protected-image cover-image" style={mediaImageStyle(book.coverCrop)} fallback={blank} />
+        : blank}
       {book && (book.isRare || book.isPoison) && <div className={COVER_CORNER.bottomLeft}>
         <HuntBadge isRare={book.isRare} huntAssessedOn={book.huntAssessedOn} cover />
         <PoisonBadge isPoison={book.isPoison} cover />

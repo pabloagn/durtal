@@ -48,7 +48,7 @@ export function formatPersonRoles(
   };
 }
 
-const KIND_NOUNS: Record<WorkKind, string> = { book: "book", film: "film", perfume: "perfume", painting: "painting" };
+const KIND_NOUNS: Record<WorkKind, string> = { book: "book", film: "film", perfume: "perfume", painting: "painting", show: "show" };
 
 /**
  * A person card's works, per collection in the collections' order: "2 books",

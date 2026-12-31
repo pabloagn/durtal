@@ -19,6 +19,9 @@ export { InterchangeFileError };
 export const INTERCHANGE_FORMAT = "durtal.interchange";
 /** Version 2 (SLN-490): copies no longer carry links to the old e-book library. Version 1 files still read */
 export const INTERCHANGE_VERSION = 3;
+// Version 3 cannot carry show snapshots or a viewing diary. Shows have
+// their own backup format; never write or import a partial series here.
+export const INTERCHANGE_DOMAINS = WORK_KINDS.filter((kind) => kind !== "show");
 
 export interface InterchangeRecord {
   domain: WorkKind;
@@ -139,8 +142,9 @@ export function readRecord(input: unknown, index: number): CheckedRecord {
   });
   if (!isObject(input)) return fail(["must be an object"]);
   const { domain, id, title, sections } = input;
+  if (domain === "show") return fail(["Use a Shows backup to restore a show with its viewing history."]);
   if (!isWorkKind(domain))
-    return fail([`domain: “${String(domain)}” is not a collection this Durtal knows (${WORK_KINDS.join(", ")})`]);
+    return fail([`domain: “${String(domain)}” is not a collection this Durtal knows (${INTERCHANGE_DOMAINS.join(", ")})`]);
   if (typeof id !== "string" || typeof title !== "string" || !isObject(sections))
     return fail(["must have an id, a title and sections"]);
   const problems: string[] = [];

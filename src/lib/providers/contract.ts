@@ -18,6 +18,7 @@ export const PROVIDER_LEVELS = {
   book: ["work", "edition"],
   perfume: ["work", "formulation"],
   film: ["work", "version", "release"],
+  show: ["work", "season", "episode"],
   painting: ["work", "art_object"],
 } as const satisfies Record<WorkKind, readonly string[]>;
 export type ProviderLevel<K extends WorkKind = WorkKind> = (typeof PROVIDER_LEVELS)[K][number];

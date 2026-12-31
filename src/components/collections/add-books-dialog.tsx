@@ -13,10 +13,12 @@ import {
 import { triggerActivityRefresh } from "@/lib/activity/refresh-event";
 import { DOMAIN_ORDER, WORK_DOMAINS } from "@/lib/catalogue/domains";
 import type { WorkKind } from "@/lib/catalogue/kinds";
+import { catalogueArtwork } from "@/lib/catalogue/artwork";
 import { mediaUrl } from "@/lib/s3/media-url";
 import { addToCollection } from "@/lib/actions/catalogue-client";
 import { refusalMessage } from "@/lib/actions/refusal";
 import { useSaveReason } from "@/components/shared/save-reason";
+import { CoverThumb } from "@/components/books/cover-thumb";
 
 type Edition = Awaited<ReturnType<typeof searchEditionsForPicker>>[number];
 type Work = Awaited<ReturnType<typeof searchWorksForCollection>>[number];
@@ -28,6 +30,7 @@ const MODE_LABELS: Record<Mode, string> = {
   editions: "Editions",
   book: "Books",
   film: "Films",
+  show: "Shows",
   perfume: "Perfumes",
   painting: "Paintings",
 };
@@ -35,6 +38,7 @@ const SEARCH_HINTS: Record<Mode, string> = {
   editions: "Search title, author or ISBN…",
   book: "Search title or author…",
   film: "Search title or director…",
+  show: "Search title or creator…",
   perfume: "Search title or perfumer…",
   painting: "Search title or painter…",
 };
@@ -138,7 +142,7 @@ export function AddCollectionBooksDialog({
     }
   }
   const shown = mode === "editions" ? results.length : works.length;
-  const saveReason = useSaveReason(!count && "Tick the books to add");
+  const saveReason = useSaveReason(!count && "Tick the items to add");
   return (
     <Dialog
       dirty={count > 0}
@@ -227,13 +231,7 @@ export function AddCollectionBooksDialog({
                       })
                     }
                   />
-                  {e.thumbnailS3Key && (
-                    <img
-                      src={mediaUrl(e.thumbnailS3Key)}
-                      alt=""
-                      className="h-12 w-8 shrink-0 rounded-sm object-cover"
-                    />
-                  )}
+                  <CoverThumb src={e.thumbnailS3Key ? mediaUrl(e.thumbnailS3Key) : null} title={e.editionTitle} className="w-8" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm">{e.editionTitle}</span>
                     <span className="block text-xs text-fg-secondary">
@@ -271,13 +269,7 @@ export function AddCollectionBooksDialog({
                       })
                     }
                   />
-                  {w.imageS3Key && (
-                    <img
-                      src={mediaUrl(w.imageS3Key)}
-                      alt=""
-                      className={`${w.kind === "perfume" ? "h-10 w-10 object-contain" : "h-12 w-8 object-cover"} shrink-0 rounded-sm`}
-                    />
-                  )}
+                  <CoverThumb src={w.imageS3Key ? catalogueArtwork(w.imageS3Key) : null} title={w.title} className="w-8" contain={w.kind === "perfume"} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm">{w.title}</span>
                     <span className="block text-xs text-fg-secondary">

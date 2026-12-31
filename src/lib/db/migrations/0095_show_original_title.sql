@@ -1,0 +1,2 @@
+ALTER TABLE "works" DROP CONSTRAINT "works_original_title_check";--> statement-breakpoint
+ALTER TABLE "works" ADD CONSTRAINT "works_original_title_check" CHECK ("works"."original_title" is null or ("works"."kind"::text in ('book', 'show') and "works"."original_title" = btrim("works"."original_title") and length("works"."original_title") between 1 and 500));

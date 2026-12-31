@@ -145,13 +145,14 @@ export const undoSchema = z.object({
   timer: z
     .object({
       pausedAt: z.string().nullable(), pausedSeconds: z.number().int().min(0).max(86_400), fixedSessionId: z.uuid().nullable(),
+      // New timers return this complete snapshot. Omission keeps older Undo
+      // payloads compatible; null coordinates and explicit zero are distinct.
       before: z.object({
-        position: z.object({ page: page.nullable(), percent: percent.nullable(), minutes: minutes.nullable(), chapter: chapter.nullable() }),
-        start: z.object({ page: page.nullable(), percent: percent.nullable(), minutes: minutes.nullable() }),
-        lastReadAt: z.iso.datetime().nullable(),
+        position: z.object({ page: page.nullable(), percent: percent.nullable(), minutes: minutes.nullable(), chapter: chapter.nullable() }).strict(),
+        start: z.object({ page: page.nullable(), percent: percent.nullable(), minutes: minutes.nullable() }).strict(),
         editionId: z.uuid().nullable(), format: z.enum(READING_FORMATS), pagesTotal: total.nullable(),
-        note: z.string().max(2000).nullable(),
-      }).optional(),
+        note: z.string().max(2000).nullable(), lastReadAt: z.iso.datetime({ offset: true }).nullable(),
+      }).strict().optional(),
     })
     .nullable()
     .optional(),

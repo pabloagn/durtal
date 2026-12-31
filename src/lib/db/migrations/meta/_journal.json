@@ -652,6 +652,27 @@
       "when": 1792588396695,
       "tag": "0092_edition_cover_history",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1798664471245,
+      "tag": "0093_shows",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798664564819,
+      "tag": "0094_show_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798664821007,
+      "tag": "0095_show_original_title",
+      "breakpoints": true
     }
   ]
 }

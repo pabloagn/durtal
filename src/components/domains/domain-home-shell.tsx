@@ -12,10 +12,10 @@ const HOME_LISTS = {
   film: LIST_PREFERENCES.films,
   perfume: LIST_PREFERENCES.perfumes,
   painting: LIST_PREFERENCES.paintings,
-} satisfies Record<HomeKind, unknown>;
+} satisfies Record<Exclude<HomeKind, "show">, unknown>;
 
 /** The saved view of one home: a cookie per collection, checked against its views. */
-export function useHomeView(kind: HomeKind) {
+export function useHomeView(kind: keyof typeof HOME_LISTS) {
   const { view, grid } = HOME_LISTS[kind];
   const [viewMode, setViewMode] = useViewModePreference(view.key, view.modes, view.fallback);
   const [gridColumns, setGridColumns] = usePreference(grid.key, grid.fallback);

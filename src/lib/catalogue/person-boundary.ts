@@ -1,9 +1,16 @@
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { sql, type SQL } from "drizzle-orm";
 import { authors } from "@/lib/db/schema";
 import type { WorkKind } from "./kinds";
 
+/** Keep manually assigned domains. A TMDB link may outlive its last active credit. */
+export const visiblePersonDomain = sql`(pd.kind <> 'show'
+  or not exists (select 1 from show_people sp where sp.person_id = pd.person_id)
+  or exists (select 1 from work_credits wc join show_details sd on sd.work_id = wc.work_id
+    where wc.person_id = pd.person_id and not sd.archived))`;
+
 export function personDomainCondition(kind: WorkKind) {
-  return sql`exists (select 1 from person_domains pd where pd.person_id = ${authors.id} and pd.kind = ${kind})`;
+  return sql`exists (select 1 from person_domains pd where pd.person_id = ${authors.id} and pd.kind = ${kind} ${kind === "show" ? sql`and ${visiblePersonDomain}` : sql``})`;
 }
 export const bookPersonCondition = personDomainCondition("book");
 
@@ -21,7 +28,7 @@ export const PERSON_CREDITS = sql`(
   select ec.author_id, cr.id from edition_contributors ec
     join credit_roles cr on cr.kind = 'book' and cr.level = 'edition' and cr.legacy_role = ec.role
   union
-  select wc.person_id, wc.role_id from work_credits wc where wc.person_id is not null
+  select wc.person_id, wc.role_id from work_credits wc where wc.person_id is not null and ${visibleWork(sql`wc.work_id`)}
   union
   select p.person_id, 'perfume.perfumer' from perfume_variant_perfumers p where p.person_id is not null
 )`;
@@ -31,7 +38,7 @@ export function personKindsCondition(kinds: WorkKind[]): SQL {
   return sql`exists (select 1 from person_domains pd where pd.person_id = ${authors.id} and pd.kind in (${sql.join(
     kinds.map((k) => sql`${k}`),
     sql`, `,
-  )}))`;
+  )}) ${kinds.includes("show") ? sql`and ${visiblePersonDomain}` : sql``})`;
 }
 
 /** People credited with one of these roles */

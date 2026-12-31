@@ -16,6 +16,7 @@ export interface MemberTally {
   films: number;
   perfumes: number;
   paintings: number;
+  shows: number;
 }
 
 type CountedCollection =
@@ -40,6 +41,7 @@ export function memberTally(collection: CountedCollection): MemberTally {
     films: of("film"),
     perfumes: of("perfume"),
     paintings: of("painting"),
+    shows: of("show"),
   };
 }
 
@@ -56,7 +58,7 @@ export const EMPTY_COUNT_LINE = "0 books";
  */
 export function collectionCounts(collection: CountedCollection) {
   const t = memberTally(collection);
-  return { editionCount: t.editions, workCount: t.books + t.films + t.perfumes + t.paintings };
+  return { editionCount: t.editions, workCount: t.books + t.films + t.perfumes + t.paintings + t.shows };
 }
 
 /**
@@ -95,6 +97,7 @@ function members(collection: CountedCollection) {
   const t = memberTally(collection);
   const kinds: [number, string, string][] = [
     [t.films, "film", "films"],
+    [t.shows, "show", "shows"],
     [t.perfumes, "perfume", "perfumes"],
     [t.paintings, "painting", "paintings"],
   ];

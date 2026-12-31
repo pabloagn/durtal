@@ -1,0 +1,436 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { atomic } from "@/lib/db/atomic";
+import { readTogether } from "@/lib/db/read-together";
+import { uuidArraySql } from "@/lib/db/sql-arrays";
+import {
+  catalogueIdentifiers,
+  collections,
+  showDetails,
+  works,
+} from "@/lib/db/schema";
+import { curationQueries } from "@/lib/catalogue/curation-store";
+import { assertSql } from "@/lib/harmonization/store";
+import { slugify } from "@/lib/utils/slugify";
+import { todayLocal } from "@/lib/utils/date";
+import { creditStatements } from "./people";
+import { fetchShow } from "./provider";
+import {
+  change,
+  checkHistory,
+  initial,
+  measure,
+  ShowError,
+  type RequestData,
+} from "./tracking";
+import type { Personal, Show, ShowData, ShowLibrary } from "./types";
+
+type Db = typeof db;
+function selectShows(d: Db, id?: number, detail = 0) {
+  return d
+    .select({
+      workId: works.id,
+      slug: works.slug,
+      title: works.title,
+      updatedAt: works.updatedAt,
+      favourite: works.isFavourite,
+      anathema: works.isPoison,
+      rating: works.rating,
+      notes: works.notes,
+      archived: showDetails.archived,
+      personal: showDetails.personal,
+      revision: showDetails.revision,
+      data: sql<ShowData>`${showDetails.data} - 'extra'`,
+      tags: sql<
+        string[]
+      >`coalesce((select json_agg(k.name order by k.name) from keywords k join work_keywords wk on k.id=wk.keyword_id where wk.work_id=${works.id}),'[]'::json)`,
+      collectionIds: sql<
+        string[]
+      >`coalesce((select json_agg(c.collection_id) from collection_works c where c.work_id=${works.id}),'[]'::json)`,
+      links: sql<
+        Record<string, string>
+      >`case when ${showDetails.tmdbId} = ${detail} then (select json_object_agg(sp.tmdb_id::text,coalesce(a.slug,a.id::text)) from show_people sp join authors a on a.id=sp.person_id where exists(select 1 from work_credits wc where wc.work_id=${works.id} and wc.person_id=sp.person_id)) end`,
+    })
+    .from(showDetails)
+    .innerJoin(works, eq(showDetails.workId, works.id))
+    .where(
+      and(eq(works.kind, "show"), id ? eq(showDetails.tmdbId, id) : undefined),
+    )
+    .orderBy(sql`${works.updatedAt} desc,${works.id}`);
+}
+type Row = Awaited<ReturnType<typeof selectShows>>[number];
+
+function present(row: Row, today: string, full: boolean): Show {
+  const { personal, links, data, ...fields } = row;
+  const { log, quickUndo: _quickUndo, ...fieldsOfViewer } = personal;
+  const projected = measure(data, personal, today);
+  const credits = full
+    ? data.credits.map((c) =>
+        links?.[c.id]
+          ? { ...c, href: "/people/" + encodeURIComponent(links[c.id]) }
+          : c,
+      )
+    : data.credits.map(({ id, name, job, episodes }) => ({
+        id,
+        name,
+        job,
+        episodes,
+        photo: null,
+      }));
+  const light = full
+    ? {}
+    : {
+        posters: [],
+        backdrops: [],
+        providers: {},
+        related: data.related.slice(0, 12),
+        seasons: data.seasons.map((s) => ({ ...s, overview: "" })),
+        episodes: data.episodes.map((e) => ({
+          ...e,
+          overview: "",
+          still: null,
+        })),
+      };
+  return {
+    ...data,
+    ...fields,
+    ...fieldsOfViewer,
+    ...light,
+    ...projected,
+    credits,
+    log: { ...log, showRating: row.rating },
+    regions: Object.keys(data.providers),
+    defaultPoster: data.poster,
+    defaultBackdrop: data.backdrop,
+    customPoster: personal.poster,
+    customBackdrop: personal.backdrop,
+    slug: row.slug ?? row.workId,
+    notes: row.notes ?? "",
+    poster: personal.poster ?? data.poster,
+    backdrop: personal.backdrop ?? data.backdrop,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+export async function library(
+  detail?: number,
+  only?: number,
+): Promise<ShowLibrary> {
+  const today = todayLocal();
+  const [shows, lists] = await readTogether(
+    (d) =>
+      [
+        selectShows(d, only, detail),
+        d
+          .select({ id: collections.id, name: collections.name })
+          .from(collections)
+          .orderBy(collections.name),
+      ] as const,
+  );
+  return {
+    shows: shows.map((row) => present(row, today, row.data.id === detail)),
+    collections: lists,
+    today,
+  };
+}
+
+function tagStatements(d: Db, workId: string, tags: string[]) {
+  const names = [...new Set(tags)];
+  const rows = names.map((name) => ({
+    id: randomUUID(),
+    name,
+    slug: (slugify(name) || "tag") + "-" + randomUUID().slice(0, 10),
+  }));
+  return [
+    d.execute(sql`delete from work_keywords where work_id=${workId}::uuid`),
+    ...(rows.length
+      ? [
+          d.execute(
+            sql`insert into keywords(id,name,slug) select id,name,slug from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(id uuid,name text,slug text) on conflict(name) do nothing`,
+          ),
+          d.execute(
+            sql`insert into work_keywords(work_id,keyword_id) select ${workId}::uuid,id from keywords where name in (select jsonb_array_elements_text(${JSON.stringify(names)}::jsonb))`,
+          ),
+        ]
+      : []),
+  ];
+}
+function listStatements(d: Db, workId: string, ids: string[], replace = true) {
+  const typed = uuidArraySql([...new Set(ids)]);
+  return [
+    ...(replace
+      ? [
+          d.execute(
+            sql`delete from collection_works where work_id=${workId}::uuid and not (collection_id=any(${typed}))`,
+          ),
+        ]
+      : []),
+    ...(ids.length
+      ? [
+          d.execute(sql`insert into collection_works(collection_id,work_id,sort_order)
+ select c.id,${workId}::uuid,1+greatest(coalesce((select max(sort_order) from collection_works where collection_id=c.id),-1),coalesce((select max(sort_order) from collection_editions where collection_id=c.id),-1))
+ from unnest(${typed}) as c(id) on conflict do nothing`),
+        ]
+      : []),
+  ];
+}
+
+export async function saveShow(
+  { action, revision, requestId }: RequestData,
+  load: typeof fetchShow = fetchShow,
+) {
+  const [row] = await selectShows(db, action.id);
+  const now = new Date(),
+    today = todayLocal(now);
+  if (action.type === "import" && action.backup.id !== action.id)
+    throw new ShowError("This backup belongs to a different show.");
+  if (!row) {
+    if (
+      action.type !== "add" &&
+      action.type !== "import" &&
+      action.type !== "watchAll"
+    )
+      throw new ShowError("Add this show first.");
+    if (action.type === "watchAll" && revision !== undefined)
+      throw new ShowError(
+        "This show changed elsewhere. Reload before editing.",
+      );
+    const data = await load(action.id);
+    if (data.id !== action.id)
+      throw new ShowError("The returned show did not match.");
+    const workId = randomUUID(),
+      slug = "tmdb-" + action.id;
+    const backup = action.type === "import" ? action.backup : undefined;
+    const seed: Personal = backup
+      ? structuredClone(backup.personal)
+      : initial(workId, action.type === "add" ? action.shelf : undefined);
+    seed.log.showId = workId;
+    // Build the complete history before inserting any work or People rows.
+    const personal =
+      action.type === "watchAll"
+        ? change(data, seed, action, requestId, today, now.toISOString())
+        : seed;
+    if (action.type === "watchAll")
+      personal.quickUndo = {
+        requestId,
+        shelf: "watching",
+        archived: false,
+        previousCount: 0,
+      };
+    checkHistory(data, personal, today);
+    const lists = backup?.lists.length
+      ? await db
+          .select({ id: collections.id, name: collections.name })
+          .from(collections)
+      : [];
+    const newLists = [...new Set(backup?.lists ?? [])].map(
+      (name) =>
+        lists.find((l) => l.name === name) ?? { id: randomUUID(), name },
+    );
+    const create = newLists.filter((l) => !lists.includes(l));
+    await atomic((d) => [
+      d.insert(works).values({
+        id: workId,
+        slug,
+        title: data.title,
+        originalTitle:
+          data.originalTitle.trim() && data.originalTitle !== data.title
+            ? data.originalTitle.trim()
+            : null,
+        kind: "show",
+        originalLanguage: null,
+        originalYear: data.year,
+        description: data.overview,
+        metadataSource: "tmdb",
+        metadataSourceId: String(data.id),
+        rating: backup?.rating,
+        notes: backup?.notes,
+        isFavourite: backup?.favourite,
+        isPoison: backup?.anathema,
+      }),
+      d.insert(showDetails).values({
+        workId,
+        tmdbId: data.id,
+        data,
+        personal,
+        archived: backup?.archived,
+      }),
+      d.insert(catalogueIdentifiers).values({
+        workId,
+        entityKind: "show",
+        provider: "tmdb",
+        externalId: String(data.id),
+      }),
+      ...creditStatements(workId, data.credits, d),
+      ...(create.length ? [d.insert(collections).values(create)] : []),
+      ...listStatements(
+        d,
+        workId,
+        newLists.map((l) => l.id),
+        false,
+      ),
+      ...(backup?.tags.length ? tagStatements(d, workId, backup.tags) : []),
+    ]);
+    return;
+  }
+  if (action.type === "import")
+    throw new ShowError("Already saved. Imports never overwrite a show.");
+  if (action.type === "add" && !row.archived) return;
+  const quickUndo = action.type === "undo" ? action.quick : undefined;
+  if (
+    (row.revision !== revision && action.type !== "add") ||
+    (quickUndo && quickUndo.revision !== row.revision)
+  )
+    throw new ShowError("This show changed elsewhere. Reload before editing.");
+  if (
+    row.archived &&
+    !["restore", "add", "watchAll", "delete"].includes(action.type)
+  )
+    throw new ShowError("Restore this show first.");
+  if (action.type === "delete" && !row.archived)
+    throw new ShowError(
+      "Remove the show from your library before deleting its history.",
+    );
+  const { workId } = row;
+  const refresh = action.type === "refresh" || action.type === "sync";
+  const data = refresh ? await load(action.id, { refresh: true }) : row.data;
+  const personal = change(
+    row.data,
+    { ...row.personal, log: { ...row.personal.log, showRating: row.rating } },
+    action,
+    requestId,
+    today,
+    now.toISOString(),
+  );
+  if (data.id !== action.id)
+    throw new ShowError("The returned show did not match.");
+  if (
+    action.type === "watchAll" &&
+    !row.archived &&
+    row.personal.log.shelf === personal.log.shelf &&
+    row.personal.log.events.length === personal.log.events.length
+  )
+    return;
+  if (action.type === "watchAll")
+    personal.quickUndo = {
+      requestId,
+      shelf: row.personal.log.shelf,
+      archived: row.archived,
+      previousCount: row.personal.log.events.length,
+    };
+  if (action.type === "sync") {
+    const episodes = new Set(data.episodes.map((e) => e.id)),
+      seasons = new Set(data.seasons.map((s) => s.id));
+    if (
+      row.data.episodes.some((e) => !episodes.has(e.id)) ||
+      row.data.seasons.some((s) => !seasons.has(s.id))
+    )
+      throw new ShowError(
+        "TMDB removed an episode or season. Check the schedule before refreshing.",
+      );
+  }
+  if (refresh) checkHistory(data, personal, today);
+  const edit = action.type === "edit" ? action : undefined;
+  // Collection and taxonomy screens also edit these relationships. Apply the
+  // user's additions/removals to the current set, never replay a stale form.
+  const patchSelection = (
+    before: string[] | undefined,
+    after: string[] | undefined,
+    current: string[],
+  ) => {
+    if (!before || !after) return after;
+    const prior = new Set(before),
+      selected = new Set(after);
+    return [
+      ...new Set([
+        ...current.filter((v) => !prior.has(v) || selected.has(v)),
+        ...after.filter((v) => !prior.has(v)),
+      ]),
+    ];
+  };
+  const lists = patchSelection(
+    edit?.originalCollectionIds,
+    edit?.collectionIds,
+    row.collectionIds,
+  );
+  const tags = patchSelection(edit?.originalTags, edit?.tags, row.tags);
+  const newList =
+    action.type === "collection"
+      ? { id: randomUUID(), name: action.name }
+      : edit?.newCollection
+        ? { id: randomUUID(), name: edit.newCollection }
+        : null;
+  await atomic((d) => {
+    const lock = [
+      d.execute(
+        sql`select 1 from show_details where work_id=${workId}::uuid for update`,
+      ),
+      d.execute(
+        assertSql(
+          sql`exists(select 1 from show_details where work_id=${workId}::uuid and revision=${row.revision})`,
+          "Show changed. Reload before editing.",
+        ),
+      ),
+    ];
+    if (action.type === "delete")
+      return [
+        ...lock,
+        d
+          .delete(works)
+          .where(and(eq(works.id, workId), eq(works.kind, "show"))),
+      ];
+    return [
+      ...lock,
+      d
+        .update(showDetails)
+        .set({
+          personal,
+          revision: row.revision + 1,
+          archived: quickUndo
+            ? row.personal.quickUndo?.archived
+            : action.type === "archive",
+          data: refresh ? data : undefined,
+        })
+        .where(eq(showDetails.workId, workId)),
+      d
+        .update(works)
+        .set({
+          updatedAt: action.type === "sync" ? undefined : now,
+          isPoison: edit?.anathema,
+          ...(refresh
+            ? {
+                title: data.title,
+                originalTitle:
+                  data.originalTitle.trim() && data.originalTitle !== data.title
+                    ? data.originalTitle.trim()
+                    : null,
+                originalYear: data.year,
+                description: data.overview,
+              }
+            : {}),
+        })
+        .where(eq(works.id, workId)),
+      ...curationQueries(
+        d,
+        { id: workId, kind: "show" },
+        {
+          isFavourite: edit?.favourite,
+          notes: edit?.notes,
+          rating:
+            action.type === "review" && action.key === "show"
+              ? action.rating
+              : undefined,
+        },
+      ),
+      ...(refresh ? creditStatements(workId, data.credits, d) : []),
+      ...(tags ? tagStatements(d, workId, tags) : []),
+      ...(lists ? listStatements(d, workId, lists) : []),
+      ...(newList
+        ? [
+            d.insert(collections).values(newList),
+            ...listStatements(d, workId, [newList.id], false),
+          ]
+        : []),
+    ];
+  });
+}

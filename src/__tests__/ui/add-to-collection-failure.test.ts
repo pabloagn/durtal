@@ -39,7 +39,7 @@ function selection(members: { editions?: string[]; works?: string[] } = {}) {
     works: [{ id: loose, title: "En route", kind: "book" }],
     collections: [{
       id: collection, name: "Decadents", icon: null,
-      tally: { editions: (members.editions ?? []).length, byEdition: 0, books: (members.works ?? []).length, films: 0, perfumes: 0, paintings: 0 },
+      tally: { editions: (members.editions ?? []).length, byEdition: 0, books: (members.works ?? []).length, films: 0, perfumes: 0, paintings: 0, shows: 0 },
       editionIds: members.editions ?? [],
       workIds: members.works ?? [],
     }],

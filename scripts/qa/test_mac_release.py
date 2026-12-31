@@ -178,6 +178,17 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(release.Refusal):
             release.checked_config({**config, 'environment': {**config['environment'], 'ELEVENLABS_API_KEY': 'private'}})
 
+    def test_tmdb_is_an_optional_server_only_secret(self):
+        root, _ = self.make_release()
+        config = self.config(root)
+        config['runtimeNames'].append('TMDB_READ_ACCESS_TOKEN')
+        release.checked_config(config)
+        config['environment']['TMDB_READ_ACCESS_TOKEN'] = 'private'
+        with self.assertRaises(release.Refusal):
+            release.checked_config(config)
+        with self.assertRaises(release.Refusal):
+            release.clean_environment({'TMDB_READ_ACCESS_TOKEN': 'private'})
+
     def test_allowed_hosts_is_a_public_runtime_setting(self):
         root, _ = self.make_release(); config = self.config(root)
         release.checked_config({**config, 'environment': {**config['environment'], 'DURTAL_ALLOWED_HOSTS': 'durtal.example.com'}})

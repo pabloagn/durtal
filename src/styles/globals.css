@@ -7,6 +7,17 @@
 /* A phone held sideways keeps the phone sort menu and navigation drawer. */
 @custom-variant sideways (@media (pointer: coarse) and (max-height: 600px));
 
+/* Width is chosen before the first paint, using the same compact range as
+   useSidebarPreference. Both cookie-backed values are rendered by the server. */
+.sidebar-responsive-width {
+  --sidebar-w: var(--sidebar-w-desktop);
+}
+@media (min-width: 768px) and (max-width: 800px) {
+  .sidebar-responsive-width {
+    --sidebar-w: var(--sidebar-w-compact);
+  }
+}
+
 /* ==========================================================================
    Durtal — Design Tokens
    ========================================================================== */
@@ -429,10 +440,28 @@ dialog::backdrop {
   }
 }
 
+/* The same links and labels appear on every page. Keep the drawer labels
+   in normal flow even when the docked sidebar preference is collapsed. */
+@utility sidebar-link {
+  @apply flex min-h-11 min-w-11 items-center gap-2.5 rounded-sm border px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 docked:min-h-0 docked:h-[38px] docked:pointer-coarse:h-11;
+  &[aria-current="page"] {
+    @apply bg-selection-bg/80 text-fg-primary border-accent-primary/10;
+  }
+  &:not([aria-current]) {
+    @apply text-fg-secondary border-transparent hover:bg-bg-tertiary/50 hover:text-fg-primary;
+  }
+}
+@utility sidebar-label {
+  @apply min-w-0 text-left [overflow-wrap:anywhere] docked:truncate;
+}
+
 /* Card parts that repeat on every card of a grid, one class each (page
    weight, SLN-828): /library draws 48 cards a page */
 @utility fav-hit {
-  @apply action-control flex icon-hit hover:bg-glass-highlight active:bg-bg-tertiary/80;
+  @apply action-control flex icon-hit text-accent-gold aria-disabled:opacity-40 hover:bg-glass-highlight active:bg-bg-tertiary/80;
+}
+@utility card-details {
+  @apply relative flex flex-1 flex-col;
 }
 /* With icon-hit-end, which the Compact grid resets by name */
 @utility card-heading-action {
@@ -553,6 +582,16 @@ dialog::backdrop {
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr));
+}
+
+/* Full stat values keep their type size and padding as columns reflow. */
+@utility number-tile-grid {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(11rem, calc((100% - 3rem) / 4))), 1fr));
+  overflow-wrap: anywhere;
+  & > * { min-width: 0; }
 }
 /* A shelf that ends on a full row (PhonePairGrid): at each column count the
    grid makes, the cards that would sit alone on a last row are left out.
@@ -1240,6 +1279,13 @@ dialog::backdrop {
   user-drag: none;
   -webkit-touch-callout: none;
   pointer-events: none;
+}
+
+/* A cover whose long-press opens its menu, and a control whose long-press
+   shows its tooltip: no iOS link preview beside them (SLN-1150) */
+[data-long-press],
+[data-tooltip] {
+  -webkit-touch-callout: none;
 }
 
 /* ── Tiptap comment editor + rendered content ────────────────────────── */

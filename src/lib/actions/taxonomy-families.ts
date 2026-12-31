@@ -420,7 +420,7 @@ export async function getTaxonomyItems(familySlug: string, kind?: WorkKind) {
     await db.execute(
       sql`select ${itemProjection(storage)},coalesce(c.total,0)::int as "entityCount",coalesce(c.all_links,0)::int as "linkCount",coalesce(children.total,0)::int as "childCount"
       from ${sql.identifier(storage.table)} i
-      left join (select item_id,count(*) filter(where kind in (${sql.join(shownKinds.map(k => sql`${k}`), sql`, `)})) as total,count(*) as all_links from (${counts}) links group by item_id) c on c.item_id=i.id
+      left join (select item_id,count(*) filter(where visible and kind in (${sql.join(shownKinds.map(k => sql`${k}`), sql`, `)})) as total,count(*) as all_links from (${counts}) links group by item_id) c on c.item_id=i.id
       left join (${children}) children on children.parent_id=i.id
       where ${familyItemCondition(storage, family.id)} order by "sortOrder",lower(i.name),i.id`,
     ),
@@ -439,7 +439,7 @@ export async function getTaxonomyItem(familySlug: string, itemSlug: string) {
   const kinds = itemKinds(family);
   const rows = resultRows<{ id: string; level: string; kind: WorkKind }>(
     await db.execute(
-      sql`select distinct l.owner_id as id,l.level,l.kind from (${linkRows(storage, kinds)}) l where l.item_id=${item.id}::uuid`,
+      sql`select distinct l.owner_id as id,l.level,l.kind from (${linkRows(storage, kinds)}) l where l.visible and l.item_id=${item.id}::uuid`,
     ),
   ).filter((r) => r.level === family.entityLevel);
   return {

@@ -1,0 +1,322 @@
+import { randomUUID } from "node:crypto";
+import postgres from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { beforeEach, afterAll, describe, it, expect, vi } from "vitest";
+import * as schema from "@/lib/db/schema";
+import {
+  requireDisposableDatabaseUrl,
+  resetDisposableDatabase,
+} from "./helpers/disposable-database";
+import { series } from "../shows/fixture";
+import { library, saveShow } from "@/lib/shows/store";
+import { backupOf, type RequestData } from "@/lib/shows/tracking";
+
+const url = process.env.DURTAL_SHOWS_TEST_DATABASE_URL;
+if (url) {
+  requireDisposableDatabaseUrl(url, "sln1557_test");
+  if (new URL(url).pathname !== "/sln1557_test")
+    throw new Error("Wrong disposable database");
+}
+const client = url
+  ? postgres(url, { prepare: false, max: 4, onnotice: () => {} })
+  : null;
+const testDb = client ? drizzle(client, { schema }) : null;
+vi.mock("@/lib/db", () => ({
+  db: new Proxy(
+    {},
+    {
+      get(_, key) {
+        if (!testDb) throw new Error("Test database required");
+        return Reflect.get(testDb, key);
+      },
+    },
+  ),
+}));
+vi.mock("@/lib/shows/provider", () => ({
+  fetchShow: vi.fn(() => {
+    throw Error("No external fetches");
+  }),
+}));
+const read = async () => (await library(88, 88)).shows[0];
+const run = async (
+  action: RequestData["action"],
+  revision?: number,
+  data = series,
+) => saveShow({ action, revision, requestId: randomUUID() }, async () => data);
+const add = { type: "add", id: 88 } as const;
+describe.skipIf(!url)("Television library on PostgreSQL", () => {
+  beforeEach(async () => {
+    await resetDisposableDatabase(url!, "sln1557_test", {
+      activateKinds: true,
+    });
+    await run(add);
+  });
+  afterAll(async () => {
+    await client?.end();
+  });
+  it("uses a single work, stable People links and a private raw snapshot", async () => {
+    await run(add);
+    const s = await read();
+    expect(s.extra).toBeUndefined();
+    expect(s.credits[0].href).toMatch(/^\/people\//);
+    expect((await library()).shows).toHaveLength(1);
+    expect((await library()).shows[0].episodes[0].overview).toBe("");
+    expect(
+      await client!`select kind,original_title from works where kind='show'`,
+    ).toMatchObject([{ kind: "show", original_title: "Échantillon" }]);
+    expect(
+      await client!`select count(*)::int as n from editions where work_id=${s.workId}`,
+    ).toMatchObject([{ n: 0 }]);
+  });
+  it("saves and watches in one operation, without creating entries for unaired shows", async () => {
+    const action = { type: "watchAll", id: 89 } as const;
+    const data = { ...series, id: 89, title: "Another show", ended: false };
+    await expect(
+      run(action, undefined, { ...data, episodes: [] }),
+    ).rejects.toThrow(/aired/);
+    expect((await library(89, 89)).shows).toHaveLength(0);
+    const requestId = randomUUID();
+    await saveShow({ action, requestId }, async () => data);
+    const [saved] = (await library(89, 89)).shows;
+    expect(saved).toMatchObject({
+      archived: false,
+      revision: 1,
+      count: 2,
+      statusLabel: "caught-up",
+      log: { shelf: "watching" },
+    });
+    expect(saved.log.events).toEqual(
+      data.episodes.map((e) => ({
+        episodeId: e.id,
+        id: requestId + "-" + e.id,
+        watchedOn: null,
+      })),
+    );
+    expect(saved.credits[0].href).toBe((await read()).credits[0].href);
+    await run(action, saved.revision);
+    expect((await library(89, 89)).shows[0].revision).toBe(saved.revision);
+    await run(
+      {
+        type: "undo",
+        id: 89,
+        eventIds: saved.log.events.map((e) => e.id),
+        quick: { requestId, revision: saved.revision },
+      },
+      saved.revision,
+    );
+    expect((await library(89, 89)).shows[0]).toMatchObject({
+      workId: saved.workId,
+      count: 0,
+      statusLabel: "watching",
+    });
+  });
+  it("watches a planned series and restores the same archived work without losing personal history", async () => {
+    const all = { type: "watchAll", id: 88 } as const;
+    const planned = await read();
+    expect(planned.statusLabel).toBe("planned");
+    await run(all, planned.revision);
+    const watched = await read();
+    expect(watched).toMatchObject({
+      count: 2,
+      statusLabel: "finished",
+      log: { shelf: "watching" },
+    });
+    await run(
+      { type: "undo", id: 88, eventIds: [watched.log.events[1].id] },
+      watched.revision,
+    );
+    await run(
+      {
+        type: "edit",
+        id: 88,
+        tags: ["Keep"],
+        favourite: true,
+        newCollection: "My list",
+      },
+      (await read()).revision,
+    );
+    await run({ type: "archive", id: 88 }, (await read()).revision);
+    const removed = await read();
+    await expect(run(all, watched.revision)).rejects.toThrow(/elsewhere/);
+    expect((await read()).archived).toBe(true);
+    const requestId = randomUUID();
+    await saveShow({ action: all, requestId, revision: removed.revision });
+    const restored = await read();
+    expect(restored).toMatchObject({
+      workId: planned.workId,
+      archived: false,
+      tags: ["Keep"],
+      favourite: true,
+      collectionIds: removed.collectionIds,
+      statusLabel: "finished",
+      count: 2,
+    });
+    expect(restored.log.events).toHaveLength(2);
+    expect(restored.log.events[0]).toEqual(watched.log.events[0]);
+    expect((await library()).shows).toHaveLength(1);
+    expect(restored).not.toHaveProperty("quickUndo");
+    await run(
+      {
+        type: "undo",
+        id: 88,
+        eventIds: [restored.log.events[1].id],
+        quick: { requestId, revision: restored.revision },
+      },
+      restored.revision,
+    );
+    expect(await read()).toMatchObject({
+      workId: removed.workId,
+      archived: true,
+      favourite: true,
+      collectionIds: removed.collectionIds,
+      log: removed.log,
+    });
+  });
+  it("restores the planned shelf only for a complete quick batch without intervening edits", async () => {
+    const action = { type: "watchAll", id: 88 } as const;
+    const requestId = randomUUID();
+    await saveShow({ action, requestId, revision: 1 });
+    const watched = await read();
+    const undo = {
+      type: "undo",
+      id: 88,
+      eventIds: watched.log.events.map((e) => e.id),
+      quick: { requestId, revision: 2 },
+    } satisfies RequestData["action"];
+    await expect(
+      run({ ...undo, eventIds: undo.eventIds.slice(1) }, 2),
+    ).rejects.toThrow(/reload/i);
+    await run(undo, 2);
+    expect(await read()).toMatchObject({
+      archived: false,
+      statusLabel: "planned",
+      count: 0,
+    });
+    const second = randomUUID();
+    await saveShow({ action, requestId: second, revision: 3 });
+    await run({ type: "shelf", id: 88, shelf: "paused" }, 4);
+    const latest = await read();
+    await expect(
+      run(
+        {
+          ...undo,
+          quick: { requestId: second, revision: 4 },
+          eventIds: latest.log.events.map((e) => e.id),
+        },
+        latest.revision,
+      ),
+    ).rejects.toThrow(/elsewhere/);
+    expect(await read()).toMatchObject({
+      statusLabel: "paused",
+      count: 2,
+      revision: 5,
+    });
+  });
+  it("keeps independent collection and tag edits made while Organise is open", async () => {
+    await run(
+      { type: "edit", id: 88, newCollection: "Another screen", tags: ["Keep"] },
+      1,
+    );
+    const [other] =
+      await client!`insert into collections(name) values ('Another list') returning id`;
+    const saved = await read();
+    await run(
+      {
+        type: "edit",
+        id: 88,
+        originalCollectionIds: [],
+        collectionIds: [other.id],
+        originalTags: [],
+        tags: ["Add"],
+      },
+      saved.revision,
+    );
+    const current = await read();
+    expect(current.tags).toEqual(["Add", "Keep"]);
+    expect(current.collectionIds.sort()).toEqual(
+      [...saved.collectionIds, other.id].sort(),
+    );
+  });
+  it("rolls back invalid lists and protects concurrent edits", async () => {
+    await expect(
+      run(
+        {
+          type: "edit",
+          id: 88,
+          notes: "unsaved",
+          collectionIds: [randomUUID()],
+        },
+        1,
+      ),
+    ).rejects.toThrow();
+    expect(await read()).toMatchObject({ notes: "", revision: 1 });
+    const changes = await Promise.allSettled(
+      ["left", "right"].map((notes) => run({ type: "edit", id: 88, notes }, 1)),
+    );
+    expect(changes.filter((c) => c.status === "fulfilled")).toHaveLength(1);
+    expect((await read()).revision).toBe(2);
+    await expect(run({ type: "archive", id: 88 }, 1)).rejects.toThrow(
+      /elsewhere/,
+    );
+  });
+  it("preserves marks, lists, review, diary, and artwork across refresh, removal and restore", async () => {
+    await run(
+      {
+        type: "edit",
+        id: 88,
+        poster: "/alternate.jpg",
+        backdrop: "/sky.jpg",
+        notes: "Private",
+        tags: ["Small", "Small"],
+        newCollection: "Keep",
+        favourite: true,
+      },
+      1,
+    );
+    await run(
+      { type: "review", id: 88, key: "show", rating: 4.5, review: "Fine" },
+      2,
+    );
+    await run({ type: "watch", id: 88, episodeIds: ["1"], date: null }, 3);
+    await expect(
+      run({ type: "refresh", id: 88 }, 4, { ...series, episodes: [] }),
+    ).rejects.toThrow(/history/);
+    await run({ type: "refresh", id: 88 }, 4, {
+      ...series,
+      title: "New title",
+    });
+    await expect(run({ type: "delete", id: 88 }, 5)).rejects.toThrow();
+    await run({ type: "archive", id: 88 }, 5);
+    expect((await read()).archived).toBe(true);
+    await run(add);
+    const s = await read();
+    expect(s).toMatchObject({
+      title: "New title",
+      rating: 4.5,
+      favourite: true,
+      notes: "Private",
+      tags: ["Small"],
+      poster: "/alternate.jpg",
+      backdrop: "/sky.jpg",
+      archived: false,
+      count: 1,
+      reviews: { show: { review: "Fine" } },
+    });
+    expect(s.collectionIds).toHaveLength(1);
+    expect(s.log.events[0].watchedOn).toBeNull();
+    const backup = backupOf(s, (await library()).collections);
+    await run({ type: "archive", id: 88 }, s.revision);
+    await run({ type: "delete", id: 88 }, s.revision + 1);
+    expect(await read()).toBeUndefined();
+    expect((await client!`select * from show_people`).length).toBe(1);
+    await run({ type: "import", id: 88, backup });
+    const restored = await read();
+    expect(restored.log.showId).toEqual(restored.workId);
+    expect(restored.workId).not.toEqual(s.workId);
+    expect(restored.log.events).toEqual(s.log.events);
+    expect(restored.collectionIds).toEqual(s.collectionIds);
+    await expect(run({ type: "import", id: 88, backup })).rejects.toThrow(
+      /overwrite/,
+    );
+  });
+});

@@ -40,6 +40,7 @@ const SOURCE_LABELS: Record<string, string> = {
   isbndb: "ISBNdb",
   google_books: "Google Books",
   open_library: "Open Library",
+  tmdb: "TMDB",
   wikidata: "Wikidata",
   wikipedia: "Wikipedia",
   phantom_canon: "Phantom Canon",

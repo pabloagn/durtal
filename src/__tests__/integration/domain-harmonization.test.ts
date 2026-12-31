@@ -29,7 +29,7 @@ vi.mock("@/lib/cache", () => ({ invalidate: vi.fn(), CACHE_TAGS: {} }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { executeMerge, previewMerge } from "@/lib/harmonization/merge";
 import { redirectMergedRecord } from "@/lib/harmonization/redirect";
-import { loadDataset } from "@/lib/harmonization/store";
+import { loadDataset, loadSnapshot, mergeReferences } from "@/lib/harmonization/store";
 import { scanLibrary } from "@/lib/actions/harmonization";
 
 describe.skipIf(!url)("Merging films, perfumes and paintings", () => {
@@ -158,6 +158,22 @@ describe.skipIf(!url)("Merging films, perfumes and paintings", () => {
       out[table] = Number(await value(`select count(*) from ${table} where work_id = any($1::uuid[])`, [ids]));
     return out;
   }
+
+  it("keeps every work relationship in the merge preview and protects both viewing histories", async () => {
+    const first = await work("show", "Utopia");
+    const second = await work("show", "Utopia");
+    for (const [index, show] of [first, second].entries()) {
+      const tmdb = index + 1;
+      await q(`insert into show_details(work_id,tmdb_id,data,personal) values ($1,$2,$3::jsonb,$4::jsonb)`,
+        [show.id, tmdb, JSON.stringify({ id: tmdb }), JSON.stringify({ log: { showId: show.id } })]);
+    }
+    const { data } = await loadSnapshot("works", [first.id, second.id]);
+    expect(Object.keys(data.references).sort()).toEqual(mergeReferences("works").map((ref) => ref.table).sort());
+    expect(data.references.show_details).toHaveLength(2);
+    expect((await preview(first.id, second.id)).blockers.join(" ")).toContain("viewing histories");
+    await expect(merge(first.id, second.id)).rejects.toThrow("viewing histories");
+    expect(await value("select count(*)::int from show_details")).toBe(2);
+  });
 
   it("still refuses a plain change of work for every guarded row", async () => {
     const a = await film("Alien", "Ridley Scott");

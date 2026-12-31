@@ -29,6 +29,7 @@ const owned = (filter: string) => `/library?${filter}&holding=owned`;
 const CREATORS: Record<HomeKind, string> = {
   perfume: "Perfumers",
   film: "Directors",
+  show: "Creators",
   painting: "Painters",
 };
 

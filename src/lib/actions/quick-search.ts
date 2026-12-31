@@ -1,5 +1,6 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { getTableName, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resultRows } from "@/lib/harmonization/store";
@@ -13,7 +14,8 @@ import type { PaletteEbook } from "@/lib/ebooks/palette-group";
 import { catalogueAvailability } from "@/lib/ebooks/catalogue-availability";
 import { paletteContinueReading, paletteEbooks } from "@/lib/ebooks/palette-queries";
 import { SYSTEM_FAMILY_SLUGS, getSystemRegistry } from "@/lib/db/taxonomy-resolver";
-import { workCoverSql } from "@/lib/library/filter-conditions";
+import { catalogueArtworkSql } from "@/lib/catalogue/artwork-sql";
+import { CREDIT_ROLES } from "@/lib/catalogue/credits";
 
 export interface QuickSearchWork {
   id: string;
@@ -28,6 +30,8 @@ export interface QuickSearchWork {
   cover: string | null;
   /** Optional shared availability projection; populated by the catalogue adapter. */
   ebook?: WorkEbookDTO | null;
+  /** The global search action needs only the ID and optimistic revision. */
+  show?: { id: number; revision: number };
 }
 export interface QuickSearchResult {
   /** The best matches of each collection, best first within each */
@@ -74,7 +78,7 @@ const workHaystack = sql`search_normalize(w.title
     then coalesce((select string_agg(a.name, ' ') from work_authors wa join authors a on a.id = wa.author_id where wa.work_id = w.id), '')
       || ' ' || coalesce((select string_agg(e.title, ' ') from editions e where e.work_id = w.id and e.title <> w.title), '')
     else coalesce((select string_agg(coalesce(c.credited_as, a.name, ''), ' ') from work_credits c left join authors a on a.id = c.person_id
-        where c.work_id = w.id and c.role_id in ('film.director', 'film.screenwriter', 'perfume.perfumer', 'painting.painter')), '')
+        where c.work_id = w.id and (c.role_id like 'show.%' or c.role_id in ('film.director', 'film.screenwriter', 'perfume.perfumer', 'painting.painter'))), '')
       || case when w.kind = 'perfume' then
         ' ' || coalesce((select string_agg(o.name, ' ') from perfume_organizations po join publishing_houses o on o.id = po.organization_id where po.work_id = w.id), '')
         || ' ' || coalesce((select string_agg(coalesce(p.credited_as, a.name, ''), ' ') from perfume_variants v
@@ -88,10 +92,10 @@ const workCreators = (w: SQL) => sql`case ${w}.kind
   when 'perfume' then (select array_agg(o.name order by po.sort_order, o.id) from perfume_organizations po join publishing_houses o on o.id = po.organization_id
     where po.work_id = ${w}.id and po.role in ('perfume_house', 'brand'))
   else (select array_agg(coalesce(c.credited_as, a.name) order by c.sort_order, c.id) from work_credits c left join authors a on a.id = c.person_id
-    where c.work_id = ${w}.id and c.role_id in ('film.director', 'painting.painter') and coalesce(c.credited_as, a.name) is not null)
+    where c.work_id = ${w}.id and c.role_id in ('film.director', 'painting.painter', 'show.creator') and coalesce(c.credited_as, a.name) is not null)
   end`;
 
-const workCover = (w: SQL) => workCoverSql(sql`${w}.id`);
+const workCover = (w: SQL) => catalogueArtworkSql(sql`${w}.id`);
 
 /** A work's address in its collection; a book needs its slug, the others accept the id */
 function workHref(kind: WorkKind, id: string, slug: string | null) {
@@ -123,10 +127,13 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
     year: number | null;
     creators: string[] | null;
     cover: string | null;
+    tv_id: number | null;
+    tv_revision: number | null;
   }>(
     await db.execute(sql`with h as materialized (
         select w.id, ${workHaystack} as hay from works w
         where (w.kind <> 'book' or w.slug is not null)
+          and (w.kind <> 'show' or exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived))
       ), found as (
         select w.id, w.kind, w.slug, w.title, w.original_year as year,
           row_number() over (partition by w.kind
@@ -134,8 +141,10 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
         from h join works w on w.id = h.id
         where ${match}
       )
-      select f.id, f.kind, f.slug, f.title, f.year, ${workCreators(sql`f`)} as creators, ${workCover(sql`f`)} as cover
-      from found f where f.n <= ${PER_KIND}
+      select f.id, f.kind, f.slug, f.title, f.year, ${workCreators(sql`f`)} as creators, ${workCover(sql`f`)} as cover,
+        tv.tmdb_id as tv_id, tv.revision as tv_revision
+      from found f left join show_details tv on f.kind = 'show' and tv.work_id = f.id and not tv.archived
+      where f.n <= ${PER_KIND}
       order by array_position(array[${list}]::text[], f.kind::text), f.n`),
   );
   return rows.map((row) => ({
@@ -146,6 +155,7 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
     year: row.year,
     creators: row.creators ?? [],
     cover: row.cover,
+    ...(row.tv_id && row.tv_revision ? { show: { id: row.tv_id, revision: row.tv_revision } } : {}),
   }));
 }
 
@@ -154,6 +164,7 @@ const PERSON_ROLES: { kind: WorkKind; role: string; label: string; filter?: stri
   { kind: "book", role: "author", label: "Writer" },
   { kind: "film", role: "film.director", label: "Director", filter: "/films?director=" },
   { kind: "film", role: "film.cast", label: "Cast", filter: "/films?cast=" },
+  ...CREDIT_ROLES.filter((role) => role.kind === "show").map(({ id, label, kind }) => ({ kind, role: id, label })),
   { kind: "perfume", role: "perfume.perfumer", label: "Perfumer", filter: "/perfumes?perfumer=" },
   { kind: "painting", role: "painting.painter", label: "Painter", filter: "/paintings?painter=" },
 ];
@@ -173,7 +184,7 @@ async function searchPeople(q: string) {
   }>(
     await db.execute(sql`select a.id, a.slug, a.name,
         coalesce((select coalesce(m.thumbnail_s3_key, m.s3_key) from media m where m.author_id = a.id and m.type = 'poster' and m.is_active
-          order by m.created_at, m.id limit 1), a.photo_s3_key) as photo,
+          order by m.created_at, m.id limit 1), a.photo_s3_key, (select 'tmdb:' || profile_path from show_people where person_id=a.id)) as photo,
         exists (select 1 from person_domains pd where pd.person_id = a.id and pd.kind = 'book') as "isBook",
         array_remove(array[
           case when exists (select 1 from work_authors wa where wa.author_id = a.id) then 'author' end,
@@ -182,7 +193,7 @@ async function searchPeople(q: string) {
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'perfume.perfumer')
             or exists (select 1 from perfume_variant_perfumers p where p.person_id = a.id) then 'perfume.perfumer' end,
           case when exists (select 1 from work_credits c where c.person_id = a.id and c.role_id = 'painting.painter') then 'painting.painter' end
-        ], null) as roles,
+        ], null) || array(select distinct role_id from work_credits wc where wc.person_id=a.id and wc.role_id like 'show.%' and ${visibleWork(sql`wc.work_id`)}) as roles,
         (select ec.role from edition_contributors ec where ec.author_id = a.id
           group by ec.role order by count(*) desc, ec.role limit 1) as "editionRole"
       from authors a
@@ -208,7 +219,7 @@ async function searchPeople(q: string) {
         const role = row.editionRole.replace(/_/g, " ");
         labels.splice(row.roles?.includes("author") ? 1 : 0, 0, role.charAt(0).toUpperCase() + role.slice(1));
       }
-      return [{ id: row.id, name: row.name, href, photo: row.photo, roles: labels.join(" · ") }];
+      return [{ id: row.id, name: row.name, href, photo: row.photo, roles: [...new Set(labels)].join(" · ") }];
     })
     .slice(0, PER_KIND);
 }
@@ -253,7 +264,7 @@ async function searchOrganizations(q: string) {
           : (roles.find((r) => r.href)?.href?.(row.id) ??
             `/organizations/${row.slug}`);
       const labels = [...(row.kind ? [PUBLISHING_LABELS[row.kind]] : []), ...roles.map((r) => r.label)];
-      return [{ id: row.id, name: row.name, href, roles: labels.join(" · ") }];
+      return [{ id: row.id, name: row.name, href, roles: [...new Set(labels)].join(" · ") }];
     })
     .slice(0, PER_KIND);
 }

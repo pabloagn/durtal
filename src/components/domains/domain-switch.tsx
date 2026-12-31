@@ -28,10 +28,10 @@ export function DomainSwitch({
     <nav aria-label="Collections" className="@container mt-6 max-sm:mt-4">
       {/* On a phone one row of tabs without icons, equal where the row has
           room and each as wide as its label where it has not; a row too
-          narrow for four labels (about 330px) takes two rows of two, so
+          narrow for all five labels wraps into two rows of three, so
           none is cut (SLN-879), and anything narrower still scrolls inside
           itself, never the page (SLN-639) */}
-      <ul className={`flex flex-wrap gap-1 pointer-coarse:gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto ${kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-2" : ""}`}>
+      <ul className={`flex flex-wrap gap-1 pointer-coarse:gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto ${kinds.length > 3 ? "max-sm:@max-[21rem]:grid max-sm:@max-[21rem]:grid-cols-3" : ""}`}>
         {kinds.map((kind) => {
           const Icon = DOMAIN_ICONS[kind];
           const active = kind === current;
@@ -40,7 +40,7 @@ export function DomainSwitch({
               <Link
                 href={domainSwitchHref(kind, params)}
                 aria-current={active ? "page" : undefined}
-                className={`inline-flex h-8 items-center gap-2 rounded-sm border px-3 text-sm transition-colors pointer-coarse:h-11 max-sm:w-full max-sm:justify-center max-sm:px-2 ${
+                className={`inline-flex h-8 items-center gap-2 rounded-sm border px-3 text-sm transition-colors pointer-coarse:h-11 max-sm:w-full max-sm:justify-center max-sm:px-0.5 max-sm:text-xs ${
                   active
                     ? "border-accent-primary/10 bg-selection-bg/80 text-fg-primary"
                     : "border-transparent text-fg-secondary hover:bg-bg-tertiary/50 hover:text-fg-primary"

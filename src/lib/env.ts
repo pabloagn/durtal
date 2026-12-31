@@ -38,6 +38,7 @@ const serverSchema = z.object({
   AWS_SECRET_ACCESS_KEY: required,
   AWS_REGION: optional.transform((v) => v ?? "us-east-1"),
   S3_BUCKET: optional.transform((v) => v ?? DEFAULT_S3_BUCKET),
+  TMDB_READ_ACCESS_TOKEN: optional,
   GOOGLE_BOOKS_API_KEY: optional,
   GOOGLE_PLACES_API_KEY: optional,
   ISBNDB_API_KEY: optional,

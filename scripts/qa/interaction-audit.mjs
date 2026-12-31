@@ -25,8 +25,8 @@
  *
  * It presses buttons and menu items, so it runs against a disposable database
  * only (scripts/qa/preview-local.py): it refuses to start without
- * --disposable, on any host but this computer, and on port 3100 (the live
- * app). Even there it presses only controls whose label says they open
+ * --disposable, on any host but this computer, and on ports 3100 and 3110 (the local
+ * development and live apps). Even there it presses only controls whose label says they open
  * something (Edit, Add, Images, Note ...; `OPENER`) and never one that
  * writes (`WRITES`: delete, save, archive, move, checked, favourite ...);
  * dialogs it opens close with Escape, unsaved. Chrome comes from $CHROME,
@@ -49,8 +49,8 @@ const refusal = !target
     ? "it presses buttons and menu items: pass --disposable to confirm the server runs on a disposable database (scripts/qa/preview-local.py)"
     : !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname)
       ? `${target.hostname} is not this computer`
-      : target.port === "3100"
-        ? "port 3100 is the live app"
+      : ["3100", "3110"].includes(target.port)
+        ? `port ${target.port} is reserved for Durtal`
         : null;
 if (refusal) {
   console.error(`Refused: ${refusal}`);
@@ -172,7 +172,12 @@ const HELPERS = `window.__ia = {
   hidden(el) {
     // What a closed <details> folds away has a box but is not rendered: it
     // cannot be focused or pressed until the reader opens it (SLN-544)
+    if (!el || el.closest('[inert], [aria-hidden=true]')) return true;
     if (el.checkVisibility && !el.checkVisibility()) return true;
+    for (let d = el.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) {
+      const summary = [...d.children].find((c) => c.tagName === 'SUMMARY');
+      if (!summary?.contains(el)) return true;
+    }
     for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
       const s = getComputedStyle(e);
       if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < 0.05) return true;
@@ -188,8 +193,9 @@ const HELPERS = `window.__ia = {
   /** Whether focus shows: the focused look differs from the same element without focus */
   focusShows(el) {
     // Transitions would still show the focused look right after the blur
+    // Disabling the dialog animation would restart it on every stop.
     const still = document.createElement('style');
-    still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    still.textContent = '*, *::before, *::after { transition: none !important; }';
     document.head.append(still);
     const own = (e) => {
       const look = [this.ring(e)];
@@ -234,6 +240,7 @@ async function keyboard(route) {
   for (const p of positive) fail(route, "keyboard", `${p} has a positive tabindex`);
   const seen = new Set();
   let stops = 0;
+  let lastDate = null;
   for (let i = 0; i < 250; i++) {
     await press("Tab");
     const stop = await evaluate(`(() => {
@@ -241,8 +248,14 @@ async function keyboard(route) {
       // Next.js's development overlay is not part of the app
       if (!el || el === document.body || el.tagName === 'NEXTJS-PORTAL') return el?.tagName === 'NEXTJS-PORTAL' ? { skip: true } : null;
       el.dataset.iaStop ??= String(${i});
-      return { id: el.dataset.iaStop, name: __ia.name(el), hidden: __ia.hidden(el), shows: __ia.focusShows(el) };
+      // Native date parts share one DOM input. Blurring each part to test
+      // focus would reset its selection and end the audit at the first date.
+      const date = el.matches('input[type=date]');
+      if (date && el.dataset.iaStop === ${JSON.stringify(lastDate)}) return { segment: true };
+      return { id: el.dataset.iaStop, date, name: __ia.name(el), hidden: __ia.hidden(el), shows: __ia.focusShows(el) };
     })()`);
+    if (stop?.segment) continue;
+    lastDate = stop?.date ? stop.id : null;
     if (stop?.skip) continue;
     if (!stop || seen.has(stop.id)) break;
     seen.add(stop.id);
@@ -289,7 +302,7 @@ async function checkDialog(route, label, expectBack) {
   let escaped = 0;
   for (let i = 0; i < 25; i++) {
     await press("Tab");
-    if (await evaluate("document.activeElement !== document.body && !__ia.dialog()?.contains(document.activeElement)")) escaped++;
+    if (await evaluate("!(document.activeElement === document.body && !document.hasFocus()) && !__ia.dialog()?.contains(document.activeElement)")) escaped++;
   }
   if (escaped) fail(route, "dialog", `${label}: Tab leaves the dialog`);
   // A keyboard tooltip on the focused control takes the first Escape (WCAG 1.4.13)

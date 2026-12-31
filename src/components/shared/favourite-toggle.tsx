@@ -24,7 +24,7 @@ const VARIANTS = {
   icon: "fav-hit",
   /** Legacy detail-page variant, now the same quiet 32px action family. */
   boxed:
-    "action-control flex size-8 hover:bg-glass-highlight active:bg-bg-tertiary/80 pointer-coarse:size-11",
+    "action-control flex size-8 hover:bg-glass-highlight active:bg-bg-tertiary/80 pointer-coarse:size-11 text-accent-gold aria-disabled:opacity-40",
 } as const;
 
 /**
@@ -121,7 +121,7 @@ export function FavouriteToggle({
             }
           })();
         }}
-        className={`${VARIANTS[variant]} text-accent-gold aria-disabled:opacity-40${className ? ` ${className}` : ""}`}
+        className={`${VARIANTS[variant]}${className ? ` ${className}` : ""}`}
       >
         <svg
           aria-hidden="true"

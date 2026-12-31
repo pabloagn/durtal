@@ -72,6 +72,12 @@ export const CREDIT_ROLES: {
         ? "Cast"
         : role.charAt(0).toUpperCase() + role.slice(1).replaceAll("_", " "),
   })),
+  ...["creator", "cast", "writer", "director", "producer", "crew"].map((role) => ({
+    id: `show.${role}`,
+    kind: "show" as const,
+    level: "work" as const,
+    label: role.charAt(0).toUpperCase() + role.slice(1),
+  })),
   { id: "perfume.perfumer", kind: "perfume", level: "work", label: "Perfumer" },
   {
     id: "perfume.creative_director",

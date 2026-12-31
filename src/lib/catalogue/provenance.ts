@@ -1,11 +1,9 @@
 import { z } from "zod";
+import { WORK_KINDS, isWorkKind } from "./kinds";
 import { stableStringify } from "@/lib/harmonization/normalize";
 
 export const SOURCE_ENTITY_KINDS = [
-  "book",
-  "film",
-  "perfume",
-  "painting",
+  ...WORK_KINDS,
   "edition",
   "person",
   "organization",
@@ -35,7 +33,7 @@ export function ownerColumns(input: SourceOwner) {
   const owner = sourceOwnerSchema.parse(input);
   return {
     entityKind: owner.kind,
-    workId: ["book", "film", "perfume", "painting"].includes(owner.kind)
+    workId: isWorkKind(owner.kind)
       ? owner.id
       : null,
     editionId: owner.kind === "edition" ? owner.id : null,

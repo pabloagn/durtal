@@ -60,7 +60,7 @@ async function Content({ reads }: { reads: StatisticsReads }) {
 function Pending() {
   return (
     <div className="space-y-6" role="status" aria-label="Loading the statistics">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="number-tile-grid">
         {Array.from({ length: 4 }, (_, i) => (
           <SkeletonBlock key={i} className="h-[6.25rem]" />
         ))}

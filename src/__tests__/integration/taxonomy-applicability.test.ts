@@ -91,6 +91,21 @@ describe.skipIf(!url)("domain and level-aware taxonomy", () => {
       await c`insert into editions(work_id,title) values (${work.book},'Edition') returning id`;
     editionId = edition.id;
   }, 30000);
+  it("hides removed shows from keyword counts and keeps the links protected for restore", async () => {
+    const [{ id }] = await c`insert into works(title,kind,original_language) values ('Industry','show',null) returning id`;
+    await c`insert into show_details(work_id,tmdb_id,data,personal) values
+      (${id},90812,${JSON.stringify({ id: 90812 })},${JSON.stringify({ log: { showId: id } })})`;
+    const item = await createTaxonomyItem("keywords", { name: "Finance" });
+    await c`insert into work_keywords(work_id,keyword_id) values (${id},${item.id})`;
+    expect((await getTaxonomyTerm("keywords", item.slug))?.direct).toBe(1);
+    await c`update show_details set archived=true where work_id=${id}`;
+    expect((await getTaxonomyTerm("keywords", item.slug))?.direct).toBe(0);
+    expect((await getTaxonomyItems("keywords")).find((row) => row.id === item.id)).toMatchObject({ entityCount: 0, linkCount: 1 });
+    await expect(deleteTaxonomyItem("keywords", item.id)).rejects.toThrow(/Reassign/);
+    await c`update show_details set archived=false where work_id=${id}`;
+    expect((await getTaxonomyTerm("keywords", item.slug))?.kindCounts).toEqual([{ kind: "show", count: 1 }]);
+  });
+
   it("pages and filters 900 terms without shipping off-page records or descriptions", async () => {
     await c`insert into subjects(name,slug) select case when n=889 then 'Étrange subject' else 'Scale subject '||n end,'scale-'||n from generate_series(1,900) n`;
     const first=(await getTaxonomyBrowsePage("subjects",{}))!;

@@ -24,6 +24,19 @@ vi.mock("@/lib/actions/authors", () => ({
 vi.mock("@/lib/actions/reading-notes", () => ({ getPersonNoteCounts: async () => ({ quotes: 0, notes: 0, translatedQuotes: 0, translatedNotes: 0 }) }));
 vi.mock("@/lib/ebooks/review-queue/suggestions", () => ({ getAuthorEbookSuggestionCount: async () => 0 }));
 vi.mock("@/lib/ebooks/catalogue-availability", () => ({ catalogueAvailability: async () => new Map() }));
+vi.mock("@/lib/shows/people", () => ({
+  personTelevision: async () => data.credits.some((c) => c.kind === "show") ? {
+    href: "/shows?person=234",
+    photo: null,
+    byShow: new Map([["s1", { episodes: 2, views: 3, minutes: 90, characters: ["Rose"] }]]),
+  } : null,
+}));
+vi.mock("@/lib/catalogue/related-tiles", () => ({
+  loadRelatedTiles: async (ids: string[]) => new Map(ids.map((id) => [id, { id }])),
+}));
+vi.mock("@/components/domains/domain-tile", () => ({
+  DomainTileCard: ({ tile }: { tile: { id: string } }) => createElement("div", { "data-card": tile.id }),
+}));
 vi.mock("@/lib/catalogue/film-store", () => ({ loadFilmCards: card("film") }));
 vi.mock("@/lib/catalogue/perfume-store", () => ({ loadPerfumeCards: card("perfume") }));
 vi.mock("@/lib/catalogue/painting-store", () => ({ loadPaintingCards: card("painting") }));
@@ -65,6 +78,18 @@ describe("a person's credits", () => {
       credit("book", "book.author", "Author", "w4", "Zuleika"),
     ]);
     expect(lines).toEqual(["Author · 2 books", "Translator · 1 book", "Editor · 1 book"]);
+  });
+
+  it("links a filmography and keeps repeat viewings separate from roles", async () => {
+    const { html, lines } = await render([
+      credit("show", "show.writer", "Writer", "s1", "Utopia"),
+      credit("show", "show.cast", "Cast", "s1", "Utopia"),
+    ]);
+    expect(lines).toEqual(["Cast · 1 show", "Writer · 1 show"]);
+    expect(html).toContain('href="/shows?person=234"');
+    expect(html).toContain("2 episodes · 1h 30m · 1 rewatch");
+    expect(html).toContain("Rose");
+    expect(html.match(/data-card="s1"/g)).toHaveLength(1);
   });
 
   it("keeps one fixed order for films, in the summary and under each card", async () => {

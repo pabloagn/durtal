@@ -27,7 +27,10 @@ vi.mock("@/lib/db", () => ({
 }));
 // This search request has no reader device cookie.
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+import { searchWorksForCollection } from "@/lib/actions/collections";
 import { quickSearch } from "@/lib/actions/quick-search";
+import { searchWorksForRelation } from "@/lib/actions/work-relations";
+import { loadRelatedTiles } from "@/lib/catalogue/related-tiles";
 import { workSearchCondition } from "@/lib/library/search-condition";
 import { authorSearchCondition } from "@/lib/actions/utils/author-search";
 
@@ -57,6 +60,42 @@ describe.skipIf(!url)("command palette search pictures", () => {
     await db.insert(schema.editions).values({ workId: row.id, title, thumbnailS3Key: cover });
     return row;
   }
+
+  it("finds saved shows by cast and keeps creator, poster and personal identity visible", async () => {
+    const c = client!;
+    const [tv] = await c`insert into works(title, slug, kind, original_language, original_year, original_title)
+      values ('A new series','tmdb-902','show',null,2022,'Une autre histoire') returning id`;
+    await c`insert into show_details(work_id,tmdb_id,data,personal)
+      values (${tv.id},902,${JSON.stringify({ id: 902, poster: "/old.jpg" })},
+        ${JSON.stringify({ log: { showId: tv.id }, poster: "/saved.jpg" })})`;
+    const maker = await author("Alex Reynolds");
+    const actor = await author("Jules Porter");
+    await c`insert into show_people(tmdb_id,person_id,profile_path) values (51,${actor.id},'/jules.jpg')`;
+    await c`insert into work_credits(work_id,person_id,role_id)
+      values (${tv.id},${actor.id},'show.cast'),(${tv.id},${maker.id},'show.creator')`;
+    expect((await quickSearch("autre histoire")).works[0]?.id).toBe(tv.id);
+    expect((await searchWorksForCollection("autre histoire", "show"))[0]?.workId).toBe(tv.id);
+    const results = await quickSearch("Jules Porter");
+    expect(results.works).toContainEqual(expect.objectContaining({
+      id: tv.id, kind: "show", href: "/shows/tmdb-902", year: 2022, show: { id: 902, revision: 1 },
+      creators: ["Alex Reynolds"], cover: "tmdb:/saved.jpg",
+    }));
+    expect(results.people).toContainEqual(expect.objectContaining({
+      id: actor.id, href: "/people/jules-porter", photo: "tmdb:/jules.jpg", roles: "Cast",
+    }));
+    expect((await searchWorksForCollection("Jules Porter", "show"))[0]).toMatchObject({
+      workId: tv.id, creators: "Alex Reynolds", imageS3Key: "tmdb:/saved.jpg",
+    });
+    const related = () => searchWorksForRelation({ query: "A new series", kinds: ["show"], excludeId: actor.id });
+    expect((await related()).map((r) => r.id)).toEqual([tv.id]);
+    await c`update show_details set archived=true where work_id=${tv.id}`;
+    // An independent book person stays available, without an archived TV role.
+    expect((await quickSearch("Jules Porter")).people.find((p) => p.id === actor.id)?.roles).toBe("");
+    expect(await related()).toEqual([]);
+    expect((await loadRelatedTiles([tv.id])).size).toBe(0);
+    expect((await quickSearch("Jules Porter")).works).toEqual([]);
+    expect(await searchWorksForCollection("Jules Porter", "show")).toEqual([]);
+  });
 
   it("gives each book its own cover: the active poster, else an edition's", async () => {
     const borges = await author("Jorge Luis Borges");

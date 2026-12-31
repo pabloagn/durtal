@@ -13,11 +13,11 @@ export const blockingPersonCredits = (id: string) => sql`
       where c.person_id=${id}::uuid
   ) credits`;
 
-export const PERSON_CREDIT_REFUSAL = "Remove their film, painting and perfume credits first.";
+export const PERSON_CREDIT_REFUSAL = "Remove their film, painting, perfume and show credits first.";
 
 export function personCreditRefusal(counts: { kind: string; count: number }[]): string | null {
   if (!counts.length) return null;
-  const labels: Record<string, string> = { film: "film", painting: "painting", perfume: "perfume" };
+  const labels: Record<string, string> = { film: "film", painting: "painting", show: "show", perfume: "perfume" };
   const parts = counts.map(row => `${row.count} ${labels[row.kind] ?? "work"}${row.count === 1 ? "" : "s"}`);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
   return `Credited on ${list}. Remove those credits first.`;

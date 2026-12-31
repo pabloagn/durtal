@@ -26,9 +26,10 @@ describe("the empty dashboard", () => {
       ["Add book", "/library/new"],
       ["perfume", "/perfumes/new"],
       ["film", "/films/new"],
+      ["show", "/shows/new"],
       ["painting", "/paintings/new"],
     ]);
-    expect(page.querySelector("p:last-child")?.textContent).toBe("Or add a perfume, a film or a painting.");
+    expect(page.querySelector("p:last-child")?.textContent).toBe("Or add a perfume, a film, a show or a painting.");
   });
 
   it("replaces the index and the sections, and the header's Add gives way to its own", () => {

@@ -43,6 +43,7 @@ E-books use the existing private bucket and layer-first prefixes (SLN-569; `docs
 
 | Variable | Required | Description |
 |---|---|---|
+| `TMDB_READ_ACCESS_TOKEN` | No | TMDB API Read Access Token without the Bearer prefix. Set in `.env.local` for development. The server uses this read-only credential for Shows search, discovery, metadata and refresh. Without it, local history remains available. |
 | `GOOGLE_BOOKS_API_KEY` | No | Google Cloud API key with Books API enabled. Without it, requests are anonymous and hit the shared rate limit (HTTP 429) |
 | `GOOGLE_PLACES_API_KEY` | No | Google Cloud API key with Places API (New) enabled. Without it, venue search answers 503 |
 | `ISBNDB_API_KEY` | No | ISBNdb API key. Without it, ISBNdb search is skipped. The misspelled `ISBNDN_API_KEY` is still accepted, with a warning, for one release |

@@ -80,7 +80,7 @@ describe("every dimmed Save in the list says why (SLN-1057)", () => {
     ["components/catalogue/wanted-section.tsx", "Choose the version"],
     ["components/catalogue/wanted-section.tsx", "Add the order date"],
     ["components/catalogue/work-relations.tsx", "Choose the work"],
-    ["components/collections/add-books-dialog.tsx", "Tick the books to add"],
+    ["components/collections/add-books-dialog.tsx", "Tick the items to add"],
     ["components/series/add-series-books-dialog.tsx", "Tick the books to add"],
     ["components/reading/dialogs/log-progress-dialog.tsx", "Enter where you are"],
     ["components/reading/dialogs/session-dialog.tsx", "Give where the session ended"],

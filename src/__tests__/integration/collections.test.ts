@@ -104,7 +104,7 @@ describe.skipIf(!url)("collection workflows with PostgreSQL", () => {
   const members = async (id: string) =>
     (await getCollection(id))!.collectionEditions.map((e) => e.editionId);
   /** A film, perfume, painting or a book with no edition */
-  async function work(title: string, kind: "book" | "film" | "perfume" | "painting") {
+  async function work(title: string, kind: "book" | "film" | "perfume" | "painting" | "show") {
     const [row] = await db
       .insert(schema.works)
       .values({ title, kind, originalLanguage: kind === "book" ? "en" : null })
@@ -118,6 +118,28 @@ describe.skipIf(!url)("collection workflows with PostgreSQL", () => {
       (r) => [(r as { kind: string }).kind, (r as { id: string }).id],
     );
   }
+  it("hides removed shows without losing membership, order or artwork on restore", async () => {
+    const tv = await work("Industry", "show");
+    const film = await work("Persona", "film");
+    const c = client!;
+    await c`insert into show_details(work_id,tmdb_id,data,personal) values
+      (${tv.id},90812,${JSON.stringify({ id: 90812, poster: "/cover.jpg" })},
+        ${JSON.stringify({ log: { showId: tv.id } })})`;
+    const list = await createCollection({ name: "Drama" }, [], undefined, [tv.id, film.id]);
+    const original = await shown(list.id);
+    expect((await getCollectionTally(list.id))?.shows).toBe(1);
+    await c`update show_details set archived=true where work_id=${tv.id}`;
+    expect(await shown(list.id)).toEqual([["work", film.id]]);
+    expect((await getCollection(list.id))!.collectionWorks.map((m) => m.workId)).toEqual([film.id]);
+    expect((await getCollectionTally(list.id))?.shows).toBe(0);
+    expect((await getCollectionSelection([tv.id])).works).toEqual([]);
+    expect(await getCollectionCoverPreviews([list.id])).toEqual([]);
+    expect(await getCollectionsForWork(tv.id)).toEqual([]);
+    await c`update show_details set archived=false where work_id=${tv.id}`;
+    expect(await shown(list.id)).toEqual(original);
+    expect(await getCollectionCoverPreviews([list.id])).toEqual([{ collectionId: list.id, s3Key: "tmdb:/cover.jpg" }]);
+  });
+
   it("creates with a name only and preserves existing artwork when renaming", async () => {
     const c = await createCollection({ name: "  Strange tales  " });
     expect(c.name).toBe("Strange tales");
@@ -586,6 +608,18 @@ describe.skipIf(!url)("collection workflows with PostgreSQL", () => {
         (e) => e.entityId === film.id && e.eventKey === "work.collection_removed",
       ),
     ).toHaveLength(2);
+  });
+
+  it("matches words across author and title before limiting the collection picker", async () => {
+    const first = await book("The Damned");
+    const second = await book("The Cathedral");
+    const [author] = await db.insert(schema.authors).values({ name: "Joris-Karl Huysmans" }).returning();
+    await db.insert(schema.workAuthors).values([first, second].map(({ work }) => ({ workId: work.id, authorId: author.id })));
+    await db.update(schema.editions).set({ coverS3Key: "damned.jpg" }).where(eq(schema.editions.id, first.editions[0].id));
+    expect(await searchWorksForCollection("huysmans damned", "book", 1)).toMatchObject([
+      { workId: first.work.id, title: "The Damned", creators: author.name, imageS3Key: "damned.jpg" },
+    ]);
+    expect((await searchWorksForCollection("", "book", 1)).map((w) => w.workId)).toEqual([second.work.id]);
   });
 
   it("selects any open kind of work as a whole work and finds works by title", async () => {

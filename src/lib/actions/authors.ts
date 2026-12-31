@@ -1,8 +1,9 @@
 "use server";
 
+import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { createOnce } from "@/lib/actions/utils/create-once";
 import { blockingPersonCredits, PERSON_CREDIT_REFUSAL } from "@/lib/catalogue/person-deletion";
-import { PERSON_CREDITS, bookPersonCondition } from "@/lib/catalogue/person-boundary";
+import { PERSON_CREDITS, bookPersonCondition, visiblePersonDomain } from "@/lib/catalogue/person-boundary";
 import { bookCondition } from "@/lib/catalogue/book-boundary";
 import { resultRows } from "@/lib/publishers/resolution";
 import type { WorkKind } from "@/lib/catalogue/kinds";
@@ -325,7 +326,7 @@ export async function getPersonRoles(
           join credit_roles r on r.kind = 'book' and r.level = 'edition' and r.legacy_role = ec.role
           where ec.author_id in (${list})
         union all
-        select wc.person_id, wc.role_id from work_credits wc where wc.person_id in (${list})
+        select wc.person_id, wc.role_id from work_credits wc where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
         union all
         select p.person_id, 'perfume.perfumer' from perfume_variant_perfumers p where p.person_id in (${list})
       ) c
@@ -355,7 +356,7 @@ export async function getPersonWorkCounts(personIds: string[]): Promise<Record<s
         select ec.author_id, e.work_id from edition_contributors ec join editions e on e.id = ec.edition_id
           where ec.author_id in (${list})
         union all
-        select wc.person_id, wc.work_id from work_credits wc where wc.person_id in (${list})
+        select wc.person_id, wc.work_id from work_credits wc where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
         union all
         select p.person_id, v.work_id from perfume_variant_perfumers p join perfume_variants v on v.id = p.variant_id
           where p.person_id in (${list})
@@ -384,7 +385,7 @@ export async function getPersonWorkCountsByKind(
         select ec.author_id, e.work_id from edition_contributors ec join editions e on e.id = ec.edition_id
           where ec.author_id in (${list})
         union all
-        select wc.person_id, wc.work_id from work_credits wc where wc.person_id in (${list})
+        select wc.person_id, wc.work_id from work_credits wc where wc.person_id in (${list}) and ${visibleWork(sql`wc.work_id`)}
         union all
         select p.person_id, v.work_id from perfume_variant_perfumers p join perfume_variants v on v.id = p.variant_id
           where p.person_id in (${list})
@@ -418,7 +419,7 @@ export async function getPersonWorkCredits(personId: string): Promise<PersonWork
       select * from (
         select distinct w.kind::text as kind, r.id as "roleId", r.label as role, w.id as "workId", w.title, w.slug
       from (
-        select c.work_id, c.role_id from work_credits c where c.person_id = ${personId}::uuid
+        select c.work_id, c.role_id from work_credits c where c.person_id = ${personId}::uuid and ${visibleWork(sql`c.work_id`)}
         union
         select wa.work_id, r.id from work_authors wa
           join credit_roles r on r.kind = 'book' and r.level = 'work' and r.legacy_role = wa.role
@@ -446,7 +447,7 @@ export async function getPersonWorkCredits(personId: string): Promise<PersonWork
 export async function getPeopleFilterOptions() {
   const [collections, roles] = await Promise.all([
     db.execute(
-      sql`select kind::text as kind, count(*)::int as count from person_domains group by kind order by kind`,
+      sql`select kind::text as kind, count(*)::int as count from person_domains pd where ${visiblePersonDomain} group by kind order by kind`,
     ),
     db.execute(
       sql`select c.role_id as "roleId", cr.kind::text as kind, cr.label, count(distinct c.person_id)::int as count
@@ -565,9 +566,14 @@ export async function getAuthor(id: string) {
   return withSafeBio(author);
 }
 
+/** Provider matches can resolve to a legacy person without a slug. */
+function personAddress(slug: string) {
+  return z.uuid().safeParse(slug).success ? eq(authors.id, slug) : eq(authors.slug, slug);
+}
+
 export async function getAuthorBySlug(slug: string) {
   const author = await db.query.authors.findFirst({
-    where: eq(authors.slug, slug),
+    where: personAddress(slug),
     with: {
       country: { columns: { id: true, name: true, alpha2: true } },
       birthPlace: { columns: { id: true, name: true } },
@@ -622,7 +628,7 @@ export async function getPersonBooks(slug: string) {
         works.id,
         db.select({ id: workAuthors.workId }).from(workAuthors)
           .innerJoin(authors, eq(authors.id, workAuthors.authorId))
-          .where(eq(authors.slug, personSlug)),
+          .where(personAddress(personSlug)),
       ),
     );
   return rows.sort(compareWorks);
@@ -721,15 +727,22 @@ export async function findOrCreateAuthor(name: string) {
 
 /**
  * Lightweight author search for autocomplete dropdowns.
- * Returns id + name only.
+ * Include a credit hint for People merges so namesakes can be told apart.
  */
-export async function searchAuthorsLite(query: string) {
+export async function searchAuthorsLite(query: string, forMerge = false) {
   const where = authorSearchCondition(query);
   if (!where) return [];
   return db.query.authors.findMany({
     where,
     columns: { id: true, name: true },
-    orderBy: [desc(authorSearchRank(query)), asc(authors.name)],
+    extras: {
+      tvCredit: (forMerge ? sql<string | null>`(select concat_ws(' · ', (
+        select w.title from work_credits c join works w on w.id=c.work_id
+        where c.person_id=sp.person_id and w.kind='show' and ${visibleWork(sql`w.id`)}
+        order by w.created_at desc, w.id limit 1), 'TMDB ' || sp.tmdb_id)
+        from show_people sp where sp.person_id=${authors.id})` : sql<null>`null`).as("tv_credit"),
+    },
+    orderBy: [desc(authorSearchRank(query)), asc(authors.name), asc(authors.id)],
     limit: 10,
   });
 }
@@ -876,7 +889,11 @@ export async function deleteAuthor(id: string) {
  */
 export async function mergeAuthors(sourceId: string, targetId: string) {
   const preview = await getPersonMergePreview(sourceId, targetId);
-  const choices = Object.fromEntries(preview.fields.filter((field) => field.conflict).map((field) => [field.key, "target"]));
+  // The quick merge keeps a star from either profile. Full Harmonize
+  // still honours the explicit choice it asks the owner to make.
+  const choices = Object.fromEntries(preview.fields.filter((field) => field.conflict).map((field) => [
+    field.key, field.key === "is_favourite" && field.source === true ? "source" : "target",
+  ]));
   await mergePeople({ sourceId, targetId, fingerprint: preview.fingerprint, choices });
   // Book slugs now carry the target author's name
   if ((await refreshAuthorWorkSlugs(targetId)).length > 0) {
