@@ -588,6 +588,18 @@ describe.skipIf(!url)("collection workflows with PostgreSQL", () => {
     ).toHaveLength(2);
   });
 
+  it("matches words across author and title before limiting the collection picker", async () => {
+    const first = await book("The Damned");
+    const second = await book("The Cathedral");
+    const [author] = await db.insert(schema.authors).values({ name: "Joris-Karl Huysmans" }).returning();
+    await db.insert(schema.workAuthors).values([first, second].map(({ work }) => ({ workId: work.id, authorId: author.id })));
+    await db.update(schema.editions).set({ coverS3Key: "damned.jpg" }).where(eq(schema.editions.id, first.editions[0].id));
+    expect(await searchWorksForCollection("huysmans damned", "book", 1)).toMatchObject([
+      { workId: first.work.id, title: "The Damned", creators: author.name, imageS3Key: "damned.jpg" },
+    ]);
+    expect((await searchWorksForCollection("", "book", 1)).map((w) => w.workId)).toEqual([second.work.id]);
+  });
+
   it("selects any open kind of work as a whole work and finds works by title", async () => {
     const film = await work("The Thing", "film");
     const selection = await getCollectionSelection([film.id]);
