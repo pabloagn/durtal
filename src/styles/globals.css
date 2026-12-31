@@ -440,10 +440,28 @@ dialog::backdrop {
   }
 }
 
+/* The same links and labels appear on every page. Keep the drawer labels
+   in normal flow even when the docked sidebar preference is collapsed. */
+@utility sidebar-link {
+  @apply flex min-h-11 min-w-11 items-center gap-2.5 rounded-sm border px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 docked:min-h-0 docked:h-[38px] docked:pointer-coarse:h-11;
+  &[aria-current="page"] {
+    @apply bg-selection-bg/80 text-fg-primary border-accent-primary/10;
+  }
+  &:not([aria-current]) {
+    @apply text-fg-secondary border-transparent hover:bg-bg-tertiary/50 hover:text-fg-primary;
+  }
+}
+@utility sidebar-label {
+  @apply min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate;
+}
+
 /* Card parts that repeat on every card of a grid, one class each (page
    weight, SLN-828): /library draws 48 cards a page */
 @utility fav-hit {
-  @apply action-control flex icon-hit hover:bg-glass-highlight active:bg-bg-tertiary/80;
+  @apply action-control flex icon-hit text-accent-gold aria-disabled:opacity-40 hover:bg-glass-highlight active:bg-bg-tertiary/80;
+}
+@utility card-details {
+  @apply relative flex flex-1 flex-col;
 }
 /* With icon-hit-end, which the Compact grid resets by name */
 @utility card-heading-action {

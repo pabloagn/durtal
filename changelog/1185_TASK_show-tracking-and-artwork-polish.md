@@ -39,3 +39,5 @@ Verified both lists with The Pitt in five desktop and mobile layouts. The Januar
 Search, sort and the shared filter picker now use the same 32px field height and 44px touch targets. Narrow layouts give search a full row and split the next row evenly. The picker accepts multiple statuses, genres, marks, lists, tags and networks. Results match any selection in each category and every category in use. Individual chips remove a choice, and the address keeps selections and sort order, including earlier detail links. Removed shows remain opt-in.
 
 The Mac release can now read the optional TMDB token through its server-only runtime allowlist. Public and build settings reject it.
+
+The full-library rehearsal exposed repeated navigation and card styles in every response. The sidebar, favourite button and card details now use shared CSS rules, preserving the same controls and number of records per page.

@@ -273,7 +273,7 @@ const CardBody = memo(function CardBody({
       />
 
       {/* Meta — navigates when not selecting */}
-      <div className="relative flex flex-1 flex-col">
+      <div className="card-details">
         <CardTextLink href={href} title={title} />
         <div className={WORK_CARD_BODY}>
           {/* Names wrap naturally; row stretching aligns the footer */}

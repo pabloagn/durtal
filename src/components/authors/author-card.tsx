@@ -165,7 +165,7 @@ export function AuthorCard({
 
       {/* Meta — navigates on click. The link covers the text, so the
           favourite star can sit above it */}
-      <div className="relative flex flex-1 flex-col">
+      <div className="card-details">
         <Link
           href={href}
           aria-label={name}

@@ -173,7 +173,7 @@ export function Sidebar({
           <CapAligned height={14} className="w-4">
             <Search className="mx-auto h-3.5 w-3.5" strokeWidth={1.5} />
           </CapAligned>
-          <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>Search...</span>
+          <span className={`sidebar-label ${rail ? "docked:invisible" : ""}`}>Search...</span>
           {/* A touch screen has no keyboard shortcut, held sideways too (SLN-1149) */}
           <kbd
             className={`ml-auto hidden font-mono text-micro text-fg-secondary ${
@@ -204,16 +204,12 @@ export function Sidebar({
                   data-tooltip={rail ? label : undefined}
                   {...shortcutProps(go ? `g then ${go.key}` : undefined)}
                   data-tooltip-side="right"
-                  className={`flex min-h-11 docked:min-h-0 min-w-11 items-center gap-2.5 rounded-sm px-[13px] text-sm transition-colors duration-150 focus-visible:-outline-offset-2 docked:h-[38px] docked:pointer-coarse:h-11 ${
-                    isActive
-                      ? "bg-selection-bg/80 text-fg-primary border border-accent-primary/10"
-                      : "text-fg-secondary border border-transparent hover:bg-bg-tertiary/50 hover:text-fg-primary"
-                  }`}
+                  className="sidebar-link"
                 >
                   <CapAligned height={16} className="w-4">
                     <Icon className="h-4 w-4" strokeWidth={1.5} />
                   </CapAligned>
-                  <span className={`min-w-0 flex-1 text-left [overflow-wrap:anywhere] docked:flex-initial docked:truncate ${rail ? "docked:invisible" : ""}`}>
+                  <span className={`sidebar-label ${rail ? "docked:invisible" : ""}`}>
                     {label}
                   </span>
                 </Link>
