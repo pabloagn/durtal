@@ -1299,7 +1299,7 @@ async function booksJourney() {
       await waitFor(toastSays("Added to acquisition targets"), "the target to save");
       await go(wanted);
       const text = await evaluate(`${hunt}?.innerText ?? ''`);
-      if (!text.includes(`${house} edition`) || !text.includes("wanted")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
+      if (!text.includes(`${house} edition`) || !text.includes("Wanted")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
     }],
     ["find the edition, order it from the hunt", async () => {
       await click("Add edition", main);
@@ -1319,14 +1319,14 @@ async function booksJourney() {
       await waitFor(toastSays(`Order for "${wish}" created`), "the order to save");
       await go(wanted);
       const text = await evaluate(`${hunt}?.innerText ?? ''`);
-      if (!text.includes("on order")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
+      if (!text.includes("On order")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
       if (!(await pageText()).includes("On order")) throw new Error("The book is not on order");
     }],
     ["it arrives: the hunt is received, the book accessioned", async () => {
       await orderStatus(wish, "Delivered");
       await go(wanted);
       const text = await evaluate(`${hunt}?.innerText ?? ''`);
-      if (!text.includes("received")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
+      if (!text.includes("Received")) throw new Error(`Hunting for reads "${text.replace(/\s+/g, " ")}"`);
       if (!(await pageText()).includes("Accessioned")) throw new Error("The book is not accessioned");
     }],
     ["its return is recorded from the book page, and both books are deleted", async () => {
