@@ -28,7 +28,7 @@ beforeEach(() => {
     false,
   );
   settings.spoilers = true;
-  submit.mockReset();
+  submit.mockReset().mockResolvedValue(null);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -210,6 +210,7 @@ it("starts bulk logging on the current season and only logs specials when select
   await act(async () => {
     save!.click();
   });
+  expect(host.querySelector("dialog")).toBeNull();
   expect(submit).toHaveBeenCalledOnce();
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({ type: "watch", episodeIds: ["special"] }),

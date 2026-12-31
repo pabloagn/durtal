@@ -1,15 +1,11 @@
 import { z } from "zod";
 import { RATING_SCHEMA } from "@/lib/validations/helpers";
-import {
-  currentEvents,
-  isAiredEpisode,
-  progress,
-  watchLogSchema,
-} from "./progress";
+import { watchLogSchema } from "./progress";
+import { changeWatch, measure, ShowError } from "./watch";
 import { imagePath } from "./image";
 import type { Personal, Show, ShowData, ShowAction, Shelf } from "./types";
 
-export class ShowError extends Error {}
+export { measure, ShowError };
 const rating = RATING_SCHEMA.unwrap();
 const text = (limit: number) =>
   z
@@ -157,32 +153,6 @@ export function initial(workId: string, start: Shelf = "planned"): Personal {
     cycleEventIds: start === "rewatching" ? [] : undefined,
   };
 }
-export function measure(data: ShowData, p: Personal, today: string) {
-  const state = progress(
-    {
-      showId: p.log.showId,
-      ended: data.ended,
-      complete: true,
-      episodes: data.episodes,
-    },
-    { ...p.log, events: currentEvents(p) },
-    today,
-  );
-  const next = data.episodes.find((e) => e.id === state.next?.id) ?? null;
-  const upcoming =
-    data.episodes.find((e) => e.id === state.upcoming?.id) ?? null;
-  const statusLabel: Show["statusLabel"] =
-    p.rewatching && state.status === "watching"
-      ? ("rewatching" as const)
-      : (state.status as Show["statusLabel"]);
-  return {
-    count: state.count,
-    aired: state.aired,
-    next,
-    upcoming,
-    statusLabel,
-  };
-}
 export function hasTarget(data: ShowData, target: string) {
   const [kind, ref] = target.split(":");
   return (
@@ -217,6 +187,12 @@ export function change(
   today: string,
   now: string,
 ) {
+  if (
+    action.type === "watch" ||
+    action.type === "watchAll" ||
+    action.type === "undo"
+  )
+    return changeWatch(data, prior, action, requestId, today);
   const p = structuredClone(prior);
   delete p.quickUndo;
   const log = p.log;
@@ -238,40 +214,6 @@ export function change(
         }
       }
       break;
-    case "watchAll":
-    case "watch": {
-      const { episodeIds, date, repeat } =
-        action.type === "watch"
-          ? action
-          : {
-              episodeIds: data.episodes
-                .filter((e) => isAiredEpisode(e, today))
-                .map((e) => e.id),
-              date: null,
-              repeat: false,
-            };
-      if (action.type === "watchAll") {
-        if (!episodeIds.length)
-          throw new ShowError("No regular episodes have aired yet.");
-        // Resume pauses and drops without starting a new rewatch cycle.
-        log.shelf = "watching";
-      }
-      if (date && date > today)
-        throw new ShowError("Choose today or an earlier date.");
-      const seen = new Set(currentEvents(p).map((e) => e.episodeId));
-      const episodes = new Map(data.episodes.map((e) => [e.id, e]));
-      const existing = new Set(log.events.map((e) => e.id));
-      for (const episodeId of new Set(episodeIds)) {
-        const episode = episodes.get(episodeId);
-        if (!episode || (episode.airDate && episode.airDate > today))
-          throw new ShowError("Choose an episode that has aired.");
-        const id = requestId + "-" + episodeId;
-        if (existing.has(id) || (!repeat && seen.has(episodeId))) continue;
-        log.events.push({ id, episodeId, watchedOn: date });
-        if (p.rewatching) (p.cycleEventIds ??= []).push(id);
-      }
-      break;
-    }
     case "history": {
       const ids = new Set(log.events.map((e) => e.id));
       const available = new Set(
@@ -287,30 +229,6 @@ export function change(
           ids.add(e.id);
         }
       }
-      break;
-    }
-    case "undo": {
-      const remove = new Set(action.eventIds);
-      if (action.quick) {
-        const priorBatch = prior.quickUndo;
-        // A quick watch only appends events. Never restore the old shelf for
-        // a partial batch, an unrelated viewing or an expired action.
-        if (
-          !priorBatch ||
-          priorBatch.requestId !== action.quick.requestId ||
-          remove.size !== action.eventIds.length ||
-          log.events.length - priorBatch.previousCount !== remove.size ||
-          !log.events
-            .slice(priorBatch.previousCount)
-            .every((e) => remove.has(e.id))
-        )
-          throw new ShowError(
-            "This watch action changed. Reload before undoing.",
-          );
-        log.shelf = priorBatch.shelf;
-      }
-      log.events = log.events.filter((e) => !remove.has(e.id));
-      p.cycleEventIds = p.cycleEventIds?.filter((e) => !remove.has(e));
       break;
     }
     case "review": {

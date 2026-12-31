@@ -289,8 +289,16 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
     await expect(run(all, watched.revision)).rejects.toThrow(/elsewhere/);
     expect((await read()).archived).toBe(true);
     const requestId = randomUUID();
-    await saveShow({ action: all, requestId, revision: removed.revision });
+    const receipt = await saveShow({ action: all, requestId, revision: removed.revision });
     const restored = await read();
+    expect(receipt).toEqual({
+      id: restored.id, workId: restored.workId, revision: restored.revision,
+      updatedAt: restored.updatedAt, archived: false, title: restored.title,
+      log: restored.log, cycleEventIds: restored.cycleEventIds,
+      next: restored.next, upcoming: restored.upcoming, statusLabel: restored.statusLabel,
+      count: restored.count, aired: restored.aired, today: expect.any(String),
+    });
+    expect(await run(all, restored.revision)).toEqual(receipt);
     expect(restored).toMatchObject({
       workId: planned.workId,
       archived: false,

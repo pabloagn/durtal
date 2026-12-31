@@ -14,12 +14,19 @@ import { readerUuid as requestUuid } from "@/lib/reader/uuid";
 import { toast } from "@/lib/notifications/toast";
 import { writeShow, notifyWatch } from "./save";
 import {
+  applyReceipt,
+  enqueueWatch,
+  withPending,
+  type WatchQueue,
+} from "./watch-queue";
+import {
   emptyLibrary,
   loadLibrary,
   replaceShow,
   type LibrarySnapshot,
 } from "./library-load";
 import type {
+  Personal,
   Show,
   ShowAction,
   ShowLibrary,
@@ -36,6 +43,7 @@ interface ShowsContext extends ShowLibrary {
   partial: boolean;
   libraryError: string | null;
   busy: boolean;
+  watchLocked: boolean;
   error: string | null;
   reload: () => Promise<void>;
   refreshSchedules: (ids: number[]) => Promise<number[]>;
@@ -95,10 +103,13 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
   const current = useRef(emptyLibrary),
     pending = useRef<AbortController | null>(null),
     writing = useRef(false);
+  const watches = useRef<WatchQueue>(new Map());
+  const [savingWatches, setSavingWatches] = useState(false);
+  const needsRefresh = useRef(false);
   const latestReload = useRef<() => Promise<void>>(async () => {});
   const update = useCallback((d: LibrarySnapshot) => {
     current.current = d;
-    setData(d);
+    setData(withPending(d, watches.current));
   }, []);
   const load = useCallback(
     async (navigation: boolean) => {
@@ -140,7 +151,9 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
       setError(null);
     } else void load(true);
     const resync = () => {
-      if (!document.hidden && !writing.current) void reload();
+      if (document.hidden || writing.current) return;
+      if (watches.current.size) needsRefresh.current = true;
+      else void reload();
     };
     // Don't cancel a long download when tab visibility flaps on mobile.
     const visible = () => {
@@ -165,15 +178,25 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
+  useEffect(() => {
+    if (!savingWatches) return;
+    // Keep a tab from silently discarding taps still waiting for a revision.
+    const guard = (e: BeforeUnloadEvent) => {
+      if (watches.current.size) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [savingWatches]);
   const refreshing = useRef(false);
   const refreshSchedules = useCallback(async (ids: number[]) => {
     const synced: number[] = [];
-    if (refreshing.current || writing.current) return synced;
+    if (refreshing.current || writing.current || watches.current.size)
+      return synced;
     refreshing.current = true;
     let changed = false;
     try {
       for (const id of new Set(ids.slice(0, 8))) {
-        if (document.hidden || writing.current) break;
+        if (document.hidden || writing.current || watches.current.size) break;
         const saved = current.current.shows.find((s) => s.id === id);
         if (
           !saved ||
@@ -199,7 +222,8 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
       refreshing.current = false;
       if (changed) {
         current.current = { ...current.current, etag: null };
-        if (!writing.current) await latestReload.current();
+        if (watches.current.size) needsRefresh.current = true;
+        else if (!writing.current) await latestReload.current();
       }
     }
     return synced;
@@ -216,15 +240,93 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
   const save = useCallback(
     async function saveAction(
       action: RequestData["action"],
+      quickUndo?: Personal["quickUndo"],
     ): Promise<Show | null> {
-      if (writing.current) {
+      const start = current.current;
+      const old = start.shows.find((s) => s.id === action.id);
+      if (
+        !writing.current &&
+        old &&
+        (action.type === "watch" ||
+          action.type === "watchAll" ||
+          (action.type === "undo" && (!action.quick || quickUndo)))
+      ) {
+        try {
+          if (
+            action.type === "undo" &&
+            action.quick &&
+            (old.revision !== action.quick.revision ||
+              watches.current.has(action.id))
+          )
+            throw Error(
+              "This watch action has changed. Check the latest history.",
+            );
+          return enqueueWatch(
+            watches.current,
+            old,
+            start.today,
+            action,
+            {
+              publish(failed) {
+                const active = watches.current.size > 0;
+                setSavingWatches(active);
+                update(current.current);
+                if (failed || (!active && needsRefresh.current)) {
+                  needsRefresh.current = false;
+                  void latestReload.current();
+                }
+              },
+              commit(ack, before) {
+                const snapshot = current.current;
+                const latest = snapshot.shows.find((s) => s.id === ack.id);
+                if (
+                  latest &&
+                  (latest.workId !== before.workId ||
+                    latest.revision > ack.revision)
+                )
+                  throw Error(
+                    "This show changed elsewhere. Check the latest history.",
+                  );
+                const saved = applyReceipt(latest ?? before, ack);
+                // A read begun before this save may return the old revision.
+                // Resume interrupted navigation or hydration once the queue drains.
+                if (
+                  pending.current ||
+                  snapshot.partial ||
+                  snapshot.today !== ack.today ||
+                  !latest
+                ) {
+                  pending.current?.abort();
+                  needsRefresh.current = true;
+                }
+                current.current = {
+                  ...snapshot,
+                  etag: null,
+                  shows: snapshot.shows.map((s) =>
+                    s.id === ack.id ? saved : s,
+                  ),
+                };
+                return saved;
+              },
+              undo(undo, prior) {
+                void saveAction(undo, prior).catch(() => {});
+              },
+            },
+            quickUndo,
+          );
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : "Couldn’t log viewing.",
+          );
+          throw error;
+        }
+      }
+      if (writing.current || watches.current.size) {
         toast.info("Wait for the current save to finish.");
         throw Error("Busy");
       }
       writing.current = true;
       setBusy(true);
-      const start = current.current;
-      const old = start.shows.find((s) => s.id === action.id);
       try {
         const { result, requestId } = await writeShow(
           action,
@@ -244,7 +346,17 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
             old?.revision,
             action.type === "watchAll",
             (undo) => {
-              void saveAction(undo).catch(() => {});
+              void saveAction(
+                undo,
+                undo.quick
+                  ? {
+                      requestId,
+                      shelf: "watching",
+                      archived: false,
+                      previousCount: 0,
+                    }
+                  : undefined,
+              ).catch(() => {});
             },
           );
         } else if (action.type === "add" && show)
@@ -285,13 +397,32 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
     },
     [reload, update, router],
   );
+  // Route global search through the same queue when the library is open.
+  // Outside Shows the palette can still save from just an ID and revision.
+  useEffect(() => {
+    function watch(event: CustomEvent<{ id: number; revision: number }>) {
+      const { id, revision } = event.detail;
+      if (
+        !current.current.shows.some(
+          (s) => s.id === id && s.revision === revision,
+        )
+      )
+        return;
+      event.preventDefault();
+      void save({ type: "watchAll", id }).catch(() => {});
+    }
+    window.addEventListener("durtal:watch-show", watch as EventListener);
+    return () =>
+      window.removeEventListener("durtal:watch-show", watch as EventListener);
+  }, [save]);
   const detailReady = detail > 0 && ready === detail;
   return (
     <Context.Provider
       value={{
         ...data,
         loading: detail ? !detailReady : data.partial,
-        busy,
+        busy: busy || savingWatches,
+        watchLocked: busy,
         error: detailReady ? null : error,
         libraryError: detailReady ? error : null,
         settings,
@@ -302,6 +433,9 @@ export function ShowsProvider({ children }: { children: ReactNode }) {
         act: save,
       }}
     >
+      <span role="status" className="sr-only">
+        {savingWatches ? "Saving watch history…" : ""}
+      </span>
       <PersonArtworkProvider>
         <ShowsNavigation
           pathname={pathname}

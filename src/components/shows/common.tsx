@@ -362,30 +362,21 @@ export function AddShow({
 }
 
 export function WatchNext({ show }: { show: Show }) {
-  const { act, busy, today } = useShows();
-  const [pending, setPending] = useState(false);
+  const { act, watchLocked, today } = useShows();
   const next = show.next;
   if (!next) return null;
-  async function watch() {
-    if (!next || busy) return;
-    setPending(true);
-    try {
-      await act({
-        type: "watch",
-        id: show.id,
-        episodeIds: [next.id],
-        date: today,
-      });
-    } catch {
-      /* Reported by the provider. */
-    } finally {
-      setPending(false);
-    }
+  function watch() {
+    if (!next || watchLocked) return;
+    void act({
+      type: "watch",
+      id: show.id,
+      episodeIds: [next.id],
+      date: today,
+    }).catch(() => {});
   }
   return (
     <Button
-      busy={pending}
-      aria-disabled={busy || undefined}
+      aria-disabled={watchLocked || undefined}
       onClick={watch}
       aria-label={"Mark " + show.title + " " + code(next) + " watched"}
     >

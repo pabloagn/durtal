@@ -44,7 +44,8 @@ export function WatchAll({
   compact?: boolean;
   inCard?: boolean;
 }) {
-  const { act, busy } = useShows();
+  const { act, busy, watchLocked } = useShows();
+  const held = saved ? watchLocked : busy;
   const [pending, setPending] = useState(false);
   if (
     saved &&
@@ -64,7 +65,7 @@ export function WatchAll({
     </span>
   );
   async function watch() {
-    if (busy) return;
+    if (held) return;
     setPending(true);
     try {
       await act({ type: "watchAll", id: hit.id });
@@ -79,7 +80,7 @@ export function WatchAll({
       size={compact ? "sm" : "md"}
       variant={compact ? "ghost" : "secondary"}
       busy={pending}
-      aria-disabled={busy || undefined}
+      aria-disabled={held || undefined}
       aria-label={
         (saved?.archived ? "Restore and mark " : "Mark ") +
         hit.title +
@@ -93,7 +94,7 @@ export function WatchAll({
       className={inCard ? cardAction : undefined}
     >
       <CheckCheck strokeWidth={1.5} />
-      {compact ? "Mark watched" : label}
+      {pending && !saved ? "Saving…" : compact ? "Mark watched" : label}
     </Button>
   );
 }

@@ -26,6 +26,7 @@ import {
   type RequestData,
 } from "./tracking";
 import type { Personal, Show, ShowData, ShowLibrary } from "./types";
+import type { WatchReceipt } from "./watch";
 
 type Db = typeof db;
 // A single owner and database per process. On subsequent list requests Postgres
@@ -78,11 +79,16 @@ const listProjection = sql<ShowData>`(
   from (select ${showProjection} as data offset 0) tv
 )`;
 
-function selectShows(d: Db, id?: number, known?: string, summary = false) {
+// Watch transitions need the episode schedule, never the raw provider
+// payload or the cast, galleries, recommendations and regional offers.
+const watchProjection = sql<ShowData>`(
+  ${showDetails.data} - array['extra','credits','posters','backdrops','related','providers']
+) || '{"credits":[],"posters":[],"backdrops":[],"related":[],"providers":{}}'::jsonb`;
+
+function selectShows(d: Db, id?: number, known?: string, fields = showProjection) {
   const unchanged = known
     ? sql`(${known}::jsonb ->> ${works.id}::text) = ${rowVersion}`
     : null;
-  const fields = summary ? listProjection : showProjection;
   const projection = unchanged
     ? sql<ShowData>`case when ${unchanged} then null else ${fields} end`
     : fields;
@@ -204,7 +210,7 @@ const summaries = rowSnapshot<Show>(500);
 export async function librarySummary(today = todayLocal()) {
   const snapshot = summaries(today);
   const [rows, lists] = await readTogether((d) =>
-    [selectShows(d, undefined, snapshot.versions, true), selectLists(d)] as const,
+    [selectShows(d, undefined, snapshot.versions, listProjection), selectLists(d)] as const,
   );
   const versions = createHash("sha256").update(JSON.stringify(["shows-v1", today, lists]));
   const shows = rows.map((row) => {
@@ -265,7 +271,8 @@ export async function saveShow(
   { action, revision, requestId }: RequestData,
   load: typeof fetchShow = fetchShow,
 ) {
-  const [row] = await selectShows(db, action.id);
+  const viewing = action.type === "watch" || action.type === "watchAll" || action.type === "undo";
+  const [row] = await selectShows(db, action.id, undefined, viewing ? watchProjection : showProjection);
   const now = new Date(),
     today = todayLocal(now);
   if (action.type === "import" && action.backup.id !== action.id)
@@ -390,13 +397,27 @@ export async function saveShow(
   );
   if (data.id !== action.id)
     throw new ShowError("The returned show did not match.");
+  // A watch changes no artwork, links or metadata. Acknowledge it from the
+  // committed input rather than reading the show, lists and all people again.
+  const receipt = (saved: boolean): WatchReceipt => ({
+    id: action.id,
+    title: row.title,
+    workId,
+    revision: row.revision + Number(saved),
+    updatedAt: (saved ? now : row.updatedAt).toISOString(),
+    archived: quickUndo ? !!row.personal.quickUndo?.archived : false,
+    log: personal.log,
+    cycleEventIds: personal.cycleEventIds,
+    today,
+    ...measure(data, personal, today),
+  });
   if (
     action.type === "watchAll" &&
     !row.archived &&
     row.personal.log.shelf === personal.log.shelf &&
     row.personal.log.events.length === personal.log.events.length
   )
-    return;
+    return receipt(false);
   if (action.type === "watchAll")
     personal.quickUndo = {
       requestId,
@@ -519,4 +540,5 @@ export async function saveShow(
         : []),
     ];
   });
+  if (viewing) return receipt(true);
 }
