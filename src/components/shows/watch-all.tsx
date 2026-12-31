@@ -80,7 +80,7 @@ export function WatchAll({
       size={compact ? "sm" : "md"}
       variant={compact ? "ghost" : "secondary"}
       busy={pending}
-      aria-disabled={held || undefined}
+      aria-disabled={pending || held || undefined}
       aria-label={
         (saved?.archived ? "Restore and mark " : "Mark ") +
         hit.title +
@@ -94,7 +94,7 @@ export function WatchAll({
       className={inCard ? cardAction : undefined}
     >
       <CheckCheck strokeWidth={1.5} />
-      {pending && !saved ? "Saving…" : compact ? "Mark watched" : label}
+      {compact ? "Mark watched" : label}
     </Button>
   );
 }
