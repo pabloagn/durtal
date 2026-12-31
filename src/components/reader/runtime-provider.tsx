@@ -185,9 +185,9 @@ function ReaderTimerAlerts() {
     recoveryOrigin.current ??= captureFocusOrigin();
     console.error("[reader] Timer renderer failed:", error); setFailed(true);
   }}>
-    <Suspense fallback={<PendingDialog failed={false} close={closeFailure} retry={retry} />}><Host /></Suspense>
+    <Suspense fallback={<PendingDialog failed={false} immediate={attempt > 0} close={closeFailure} retry={retry} />}><Host /></Suspense>
   </FeatureBoundary> : top ? <DialogFocusScope.Provider value={top.lease}>
-    <PendingDialog failed={false} close={top.close} retry={() => setAttempt((n) => n + 1)} />
+    <PendingDialog failed={false} immediate={attempt > 0} close={top.close} retry={() => setAttempt((n) => n + 1)} />
   </DialogFocusScope.Provider> : null;
 }
 
