@@ -4,7 +4,7 @@ import { personSearchCondition } from "./utils/author-search";
 import { visiblePersonDomain } from "@/lib/catalogue/person-boundary";
 import { visibleWork } from "@/lib/catalogue/work-visibility";
 import { getTableName, sql, type SQL } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { batchedReads, batchedRows } from "@/lib/db/read-batch";
 import { resultRows } from "@/lib/harmonization/store";
 import { textSearchCondition, textSearchRank } from "@/lib/actions/utils/text-search";
 import { isSearchableQuery } from "@/lib/utils/search-text";
@@ -121,7 +121,7 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
   );
   // The search text is built once per work (a materialized step: the matching
   // and ranking read it many times); makers and pictures only for shown rows
-  const rows = resultRows<{
+  const rows = await batchedRows<{
     id: string;
     kind: WorkKind;
     slug: string | null;
@@ -132,7 +132,7 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
     tv_id: number | null;
     tv_revision: number | null;
   }>(
-    await db.execute(sql`with h as materialized (
+    sql`with h as materialized (
         select w.id, ${workHaystack} as hay from works w
         where (w.kind <> 'book' or w.slug is not null)
           and (w.kind <> 'show' or exists (select 1 from show_details tv where tv.work_id=w.id and not tv.archived))
@@ -147,7 +147,8 @@ async function searchWorks(q: string): Promise<QuickSearchWork[]> {
         tv.tmdb_id as tv_id, tv.revision as tv_revision
       from found f left join show_details tv on f.kind = 'show' and tv.work_id = f.id and not tv.archived
       where f.n <= ${PER_KIND}
-      order by array_position(array[${list}]::text[], f.kind::text), f.n`),
+      order by array_position(array[${list}]::text[], f.kind::text), f.n`,
+    { jit: false },
   );
   return rows.map((row) => ({
     id: row.id,
@@ -173,7 +174,7 @@ const PERSON_ROLES = [
 async function searchPeople(q: string) {
   const match = personSearchCondition(q, { id: sql`a.id`, names: sql`a.search_text` });
   if (!match) return [];
-  const rows = resultRows<{
+  const rows = await batchedRows<{
     id: string;
     slug: string | null;
     name: string;
@@ -181,7 +182,7 @@ async function searchPeople(q: string) {
     roles: string[] | null;
     editionRole: string | null;
   }>(
-    await db.execute(sql`select a.id, a.slug, a.name,
+    sql`select a.id, a.slug, a.name,
         coalesce((select coalesce(m.thumbnail_s3_key, m.s3_key) from media m where m.author_id = a.id and m.type = 'poster' and m.is_active
           order by m.created_at, m.id limit 1), a.photo_s3_key, (select 'tmdb:' || profile_path from show_people where person_id=a.id)) as photo,
         array_remove(array[
@@ -200,7 +201,8 @@ async function searchPeople(q: string) {
           or exists (select 1 from perfume_variant_perfumers p where p.person_id = a.id))
       order by ${textSearchRank(sql`a.search_text`, sql`a.name`, q)} desc, lower(a.name),
         exists (select 1 from work_credits wc where wc.person_id = a.id and ${visibleWork(sql`wc.work_id`)}) desc, a.id
-      limit ${PER_KIND}`),
+      limit ${PER_KIND}`,
+    { jit: false },
   );
   return rows.map((row) => {
     const held = PERSON_ROLES.filter((r) => row.roles?.includes(r.role));
@@ -237,7 +239,7 @@ async function searchOrganizations(q: string) {
   const alias = textSearchCondition(sql`pa.search_text`, q);
   if (!match || !alias) return [];
   const rows = resultRows<{ id: string; slug: string; name: string; kind: string | null; roles: string[] }>(
-    await db.execute(sql`select o.id, o.slug, o.name, o.kind,
+    await batchedReads.execute(sql`select o.id, o.slug, o.name, o.kind,
         coalesce((select array_agg(r.role order by r.role) from organization_roles r where r.organization_id = o.id), '{}') as roles
       from publishing_houses o
       where (${match} or exists (select 1 from publisher_aliases pa where pa.publisher_id = o.id and ${alias}))
@@ -264,7 +266,7 @@ async function searchVenues(q: string) {
   const match = textSearchCondition(sql`v.search_text`, q);
   if (!match) return [];
   const rows = resultRows<{ id: string; slug: string; name: string; type: VenueType }>(
-    await db.execute(sql`select v.id, v.slug, v.name, v.type from venues v
+    await batchedReads.execute(sql`select v.id, v.slug, v.name, v.type from venues v
       where v.archived_at is null and v.slug is not null and ${match}
       order by ${textSearchRank(sql`v.search_text`, sql`v.name`, q)} desc, lower(v.name), v.id
       limit ${PER_KIND}`),
@@ -282,7 +284,7 @@ async function searchNamed(from: SQL, name: SQL, q: string, href: (id: string) =
   const match = textSearchCondition(hay, q);
   if (!match) return [];
   const rows = resultRows<{ id: string; name: string }>(
-    await db.execute(sql`select x.id, ${name} as name from ${from}
+    await batchedReads.execute(sql`select x.id, ${name} as name from ${from}
       where ${match}
       order by ${textSearchRank(hay, name, q)} desc, lower(${name}), x.id
       limit ${PER_KIND}`),
@@ -312,7 +314,7 @@ async function searchTaxonomy(q: string): Promise<QuickSearchRecord[]> {
     sql` union all `,
   );
   const rows = resultRows<{ id: string; name: string; slug: string; family: string; familySlug: string }>(
-    await db.execute(sql`select t.id, t.name, t.slug, f.name as family, f.slug as "familySlug"
+    await batchedReads.execute(sql`select t.id, t.name, t.slug, f.name as family, f.slug as "familySlug"
       from (${items}) t join taxonomy_families f on f.id = t.family_id
       where exists (select 1 from taxonomy_applicability a where a.family_id = f.id)
         and ${match}
@@ -335,9 +337,15 @@ export async function quickSearch(query: string): Promise<QuickSearchResult> {
   const q = query.replaceAll("\0", "").trim().slice(0, 200);
   // One Chinese, Japanese or Korean character is enough; symbols alone are not
   if (!isSearchableQuery(q)) return EMPTY;
-  const [works, people, organizations, venues, ebooks, series, collections, recommenders, taxonomy] = await Promise.all([
-    searchWorks(q),
-    searchPeople(q),
+  // Keep the two expensive lookups at opposite ends so the bounded batches
+  // run them in parallel. Compiling these plans costs more than executing them
+  // on a full cast catalogue, so each requests JIT off for its transaction.
+  const [works, organizations, venues, ebooks, series, collections, recommenders, taxonomy, people] = await Promise.all([
+    searchWorks(q).then(async (hits) => {
+      const ids = hits.filter((work) => work.kind === "book").map((work) => work.id);
+      const digital = await catalogueAvailability(ids);
+      return hits.map((work) => work.kind === "book" ? { ...work, ebook: digital.get(work.id)?.read ?? null } : work);
+    }),
     searchOrganizations(q),
     searchVenues(q),
     paletteEbooks(q),
@@ -345,10 +353,10 @@ export async function quickSearch(query: string): Promise<QuickSearchResult> {
     searchNamed(sql`collections x`, sql`x.name`, q, (id) => `/collections/${id}`),
     searchNamed(sql`recommenders x`, sql`x.name`, q, (id) => `/recommenders/${id}`),
     searchTaxonomy(q),
+    searchPeople(q),
   ]);
-  const digital = await catalogueAvailability(works.filter((work) => work.kind === "book").map((work) => work.id));
   return {
-    works: works.map((work) => work.kind === "book" ? { ...work, ebook: digital.get(work.id)?.read ?? null } : work),
+    works,
     people, organizations, venues, ebooks, series, collections, recommenders, taxonomy,
   };
 }

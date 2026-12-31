@@ -3,6 +3,7 @@
 import { asc, sql, type SQL } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { atomic } from "@/lib/db/atomic";
 import { withReadableErrors } from "@/lib/db/errors";
 import { readingGoals, workTypes } from "@/lib/db/schema";
@@ -86,7 +87,7 @@ async function goalsWithProgress(where: SQL, today: string): Promise<GoalProgres
   const inYear = (day: SQL) => sql`extract(year from ${day}) = g.year`;
   const last90 = (day: SQL) => sql`${day} between ${addDays(today, -89)}::date and ${today}::date`;
   return resultRows<GoalProgress>(
-    await db.execute(sql`with rr as (${READINGS}), cp as ${countedPagesSql()}
+    await batchedReads.execute(sql`with rr as (${READINGS}), cp as ${countedPagesSql()}
       select g.id::text as id, g.year::int as year, g.metric, g.target::int as target, g.count_rereads as "countRereads",
         g.excluded_work_type_ids::text[] as "excludedWorkTypeIds",
         case when g.metric = 'pages' then round(coalesce(t.total, 0))::float8 else coalesce(t.total, 0)::float8 end as count,
@@ -200,7 +201,7 @@ export async function getRhythm(): Promise<Rhythm> {
   if (!settings.readingRhythmDays) return { target: null, weekStart, today, days: [] };
   const { from, to } = rhythmRange(today, weekStart);
   const days = resultRows<{ day: string }>(
-    await db.execute(sql`select distinct d.day::text as day from (
+    await batchedReads.execute(sql`select distinct d.day::text as day from (
         select s.read_on as day from reading_sessions s where not (s.source = 'timer' and s.ended_at is null) and s.read_on between ${from}::date and ${to}::date
         union
         select r.finished_on from readings r where r.status = 'finished' and r.finished_precision = 'day' and r.finished_on between ${from}::date and ${to}::date

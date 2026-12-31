@@ -85,44 +85,23 @@ function CoverImage({
   sizes: string;
   priority?: boolean;
 }) {
-  const [retries, setRetries] = useState(0);
-  const maxRetries = 3;
-
-  if (retries >= maxRetries) {
-    return (
-      <>
-        <CoverPlaceholder title={alt} />
-        <span className="sr-only">{alt}</span>
-      </>
-    );
-  }
-
-  // Append retry count to bust the browser's failed-request cache
-  const retrySrc = retries > 0 ? `${src}&_r=${retries}` : src;
-  // The route resizes each candidate; the browser picks one for `sizes`
-  const srcSet = MEDIA_WIDTHS.map((w) => `${withMediaWidth(retrySrc, w)} ${w}w`).join(", ");
-
-  // While it retries, the letter shows under the image
+  // Use the shared fallback for both pre-hydration and later failures.
+  // A changed cover URL starts fresh. Never retry a missing image on a timer.
+  const srcSet = MEDIA_WIDTHS.map((w) => `${withMediaWidth(src, w)} ${w}w`).join(", ");
   return (
-    <>
-      {retries > 0 && <CoverPlaceholder title={alt} />}
-      <FadeImage
-        key={retries}
-        src={withMediaWidth(retrySrc, 400)}
-        srcSet={srcSet}
-        sizes={sizes}
-        alt={alt}
-        loading={priority ? "eager" : "lazy"}
-        fetchPriority={priority ? "high" : undefined}
-        decoding="async"
-        className="protected-image cover-image"
-        style={mediaImageStyle(crop)}
-        onError={() => {
-          // Retry after a short delay — the server was likely just overloaded
-          setTimeout(() => setRetries((r) => r + 1), 500 * (retries + 1));
-        }}
-      />
-    </>
+    <FadeImage
+      key={src}
+      src={withMediaWidth(src, 400)}
+      srcSet={srcSet}
+      sizes={sizes}
+      alt={alt}
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : undefined}
+      decoding="async"
+      className="protected-image cover-image"
+      style={mediaImageStyle(crop)}
+      fallback={<CoverPlaceholder title={alt} />}
+    />
   );
 }
 

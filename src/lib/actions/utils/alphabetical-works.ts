@@ -1,7 +1,7 @@
 
 import { bookCondition } from "@/lib/catalogue/book-boundary";
-import { and, type SQL } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { and, sql, type SQL } from "drizzle-orm";
+import { batchedRows } from "@/lib/db/read-batch";
 import { works } from "@/lib/db/schema";
 import { compareWorks } from "@/lib/utils/title-order";
 
@@ -29,10 +29,9 @@ export async function alphabeticalWorkPage(
   order: "asc" | "desc" = "asc",
   domain: SQL = bookCondition,
 ) {
-  const matches = await db
-    .select({ id: works.id, title: works.title })
-    .from(works)
-    .where(and(domain, where));
+  const matches = await batchedRows<{ id: string; title: string }>(
+    sql`select ${works.id}, ${works.title} from ${works} where ${and(domain, where)}`,
+  );
   const ids = matches
     .sort((a, b) => compareWorks(a, b, order))
     .slice(offset, offset + limit)

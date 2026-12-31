@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { resultRows } from "@/lib/harmonization/store";
 import { uuids } from "@/lib/catalogue/work-store";
 import { formatRank } from "./formats";
@@ -68,7 +69,7 @@ export async function getReaderLinksForOpenReadings(): Promise<Map<string, strin
 }
 
 async function readerLinks(workIds: SQL): Promise<Map<string, string>> {
-  const rows = resultRows<EbookRow & { workId: string }>(await db.execute(sql`
+  const rows = resultRows<EbookRow & { workId: string }>(await batchedReads.execute(sql`
     select e.work_id as "workId", ${EBOOK_COLUMNS}
     from ebooks eb join instances i on i.id=eb.instance_id join editions e on e.id=i.edition_id
     where eb.match_state='linked' and i.status<>'deaccessioned'

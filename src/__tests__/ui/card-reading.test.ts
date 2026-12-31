@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 // The card's reading in its status slot (SLN-449).
 
 vi.mock("next/link", () => ({
-  default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as never),
+  default: ({ children, prefetch: _prefetch, ...props }: Record<string, unknown>) => createElement("a", props, children as never),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/library" }));
 
@@ -47,6 +47,31 @@ const ebook = {
   readable: true,
   readerPath: "/reader/11111111-1111-1111-1111-111111111111?file=22222222-2222-2222-2222-222222222222",
 };
+
+it("replaces a failed cover without retrying and tries a new version immediately", () => {
+  vi.useFakeTimers();
+  const pending = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+  try {
+    const show = (v: number) => act(() => root.render(createElement(BookCard, {
+      ...card, coverUrl: "/api/s3/read?key=poster&v=" + v,
+    })));
+    show(1);
+    const cover = host.querySelector(".card-cover")!;
+    const image = cover.querySelector("img")!;
+    act(() => { image.dispatchEvent(new Event("error")); });
+    expect(cover.querySelector(".cover-letter")?.textContent).toBe("W");
+    expect(cover.querySelector(".sr-only")?.textContent).toBe(card.title);
+    expect(cover.querySelector("img")).toBeNull();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(cover.querySelector("img")).toBeNull();
+    show(2);
+    expect(cover.querySelector("img")?.getAttribute("src")).toContain("v=2");
+    expect(cover.querySelector(".cover-letter")).toBeNull();
+  } finally {
+    pending.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 describe("CardReading", () => {
   it("replaces the status while a reading is open, and extends its tooltip", () => {

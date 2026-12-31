@@ -90,6 +90,25 @@ describe.skipIf(!url)("Television library on PostgreSQL", () => {
     await client!`delete from works where id=${work}`;
     expect((await librarySummary("2099-06-01")).library.shows).toHaveLength(0);
   });
+  it("keeps compact list fields identical to the complete read across provider updates", async () => {
+    const extra = {
+      credits: [series.credits[0], { id: 77, name: "Guest", job: "Actor", character: "Visitor", photo: "/guest.jpg" }],
+      related: Array.from({ length: 15 }, (_, i) => ({ id: i + 1, title: String(i), year: null, poster: null })),
+      providers: {
+        GB: { stream: ["Example"], rent: ["Rental"], buy: [], link: "https://example.org/gb" },
+        NL: { stream: [], rent: [], buy: ["Store"], link: "https://example.org/nl" },
+      },
+    };
+    await librarySummary();
+    await run({ type: "refresh", id: 88 }, 1, { ...series, ...extra });
+    const summary = (await librarySummary()).library;
+    expect(summary).toEqual(await library());
+    expect(summary.shows[0].streaming).toEqual({ GB: ["Example"] });
+    expect(summary.shows[0].related).toHaveLength(12);
+    expect(summary.shows[0].next?.still).toBe("/still.jpg");
+    expect((await read()).providers).toEqual(extra.providers);
+    expect((await read()).related).toHaveLength(15);
+  });
   it("uses a single work, stable People links and a private raw snapshot", async () => {
     await run(add);
     const s = await read();

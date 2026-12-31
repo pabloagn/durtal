@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { atomic } from "@/lib/db/atomic";
 import { authors, media, showPeople } from "@/lib/db/schema";
@@ -219,10 +219,8 @@ export function creditStatements(
 
 /** One read for an entire cast. Prefer the canonical People editor's active
  * artwork, then its legacy fallbacks. Never modify the provider snapshot. */
-async function savedPeople(ids: number[], includeBackground = false) {
-  const people = new Map<number, SavedPerson>();
-  if (!ids.length) return people;
-  const rows = await db
+function peopleQuery(filter: SQL, includeBackground = false) {
+  return db
     .selectDistinctOn([showPeople.tmdbId, media.type], {
       tmdbId: showPeople.tmdbId,
       id: authors.id,
@@ -249,7 +247,7 @@ async function savedPeople(ids: number[], includeBackground = false) {
           : eq(media.type, "poster"),
       ),
     )
-    .where(inArray(showPeople.tmdbId, [...new Set(ids)]))
+    .where(filter)
     .orderBy(
       showPeople.tmdbId,
       media.type,
@@ -258,6 +256,27 @@ async function savedPeople(ids: number[], includeBackground = false) {
       desc(media.createdAt),
       media.id,
     );
+}
+
+// Look up the cast in the same trip as the detail, including guest credits.
+// Membership comes from the saved snapshot just as it does for withPeople.
+export function showPeopleQuery(id: number) {
+  return peopleQuery(sql`${showPeople.tmdbId} in (
+    select credit.id from show_details s
+    cross join lateral jsonb_to_recordset(s.data->'credits') credit(id integer)
+    where s.tmdb_id = ${id}
+  )`);
+}
+
+type PeopleRows = Awaited<ReturnType<typeof peopleQuery>>;
+
+async function savedPeople(ids: number[], includeBackground = false) {
+  if (!ids.length) return new Map<number, SavedPerson>();
+  return peopleFromRows(await peopleQuery(inArray(showPeople.tmdbId, [...new Set(ids)]), includeBackground));
+}
+
+function peopleFromRows(rows: PeopleRows) {
+  const people = new Map<number, SavedPerson>();
   for (const row of rows) {
     const person: SavedPerson = people.get(row.tmdbId) ?? {
       id: row.id,
@@ -289,8 +308,8 @@ export async function getPersonHref(tmdbId: number) {
   return (await getShowPerson(tmdbId))?.href;
 }
 
-export async function withPeople<T extends { id: number }>(items: T[]) {
-  const people = await savedPeople(items.map((item) => item.id));
+export async function withPeople<T extends { id: number }>(items: T[], rows?: PeopleRows) {
+  const people = rows ? peopleFromRows(rows) : await savedPeople(items.map((item) => item.id));
   return items.map((item) => {
     const person = people.get(item.id);
     if (!person) return item;

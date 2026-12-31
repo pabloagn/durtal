@@ -14,7 +14,7 @@ import { curationQueries } from "@/lib/catalogue/curation-store";
 import { assertSql } from "@/lib/harmonization/store";
 import { slugify } from "@/lib/utils/slugify";
 import { todayLocal } from "@/lib/utils/date";
-import { creditStatements, withPeople } from "./people";
+import { creditStatements, showPeopleQuery, withPeople } from "./people";
 import { fetchShow } from "./provider";
 import { rowSnapshot } from "./row-snapshot";
 import {
@@ -54,13 +54,38 @@ const showProjection = sql<ShowData>`(
         )
       ) || (${showDetails.data} - 'extra')`;
 
-function selectShows(d: Db, id?: number, known?: string) {
+// Project a changed row before it crosses the network. Keep the episode
+// stills and text until measure() has identified next and upcoming. Unpack
+// the provider snapshot once, even when the planner can flatten subqueries.
+const listProjection = sql<ShowData>`(
+  select (tv.data - array['posters','backdrops','credits','related','providers']) ||
+    jsonb_build_object(
+      'posters', '[]'::jsonb, 'backdrops', '[]'::jsonb,
+      'credits', coalesce((
+        select json_agg(c) from jsonb_to_recordset(tv.data->'credits')
+          c(id integer, name text, job text, episodes jsonb)
+      ), '[]'::json),
+      'related', coalesce((
+        select json_agg(hit) from (
+          select hit from jsonb_array_elements(tv.data->'related') as hits(hit) limit 12
+        ) first_hits
+      ), '[]'::json),
+      'providers', coalesce((
+        select json_object_agg(region, json_build_object('stream', offer->'stream'))
+        from jsonb_each(tv.data->'providers') as offers(region, offer)
+      ), '{}'::json)
+    )
+  from (select ${showProjection} as data offset 0) tv
+)`;
+
+function selectShows(d: Db, id?: number, known?: string, summary = false) {
   const unchanged = known
     ? sql`(${known}::jsonb ->> ${works.id}::text) = ${rowVersion}`
     : null;
+  const fields = summary ? listProjection : showProjection;
   const projection = unchanged
-    ? sql<ShowData>`case when ${unchanged} then null else ${showProjection} end`
-    : showProjection;
+    ? sql<ShowData>`case when ${unchanged} then null else ${fields} end`
+    : fields;
   return d
     .select({
       workId: works.id,
@@ -104,7 +129,7 @@ function present(row: Row, today: string, full: boolean): Show {
         id,
         name,
         job,
-        episodes,
+        episodes: episodes ?? undefined,
         photo: null,
       }));
   const light = full
@@ -158,16 +183,12 @@ export async function library(
   only?: number,
 ): Promise<ShowLibrary> {
   const today = todayLocal();
-  const [shows, lists] = await readTogether(
-    (d) =>
-      [
-        selectShows(d, only),
-        selectLists(d),
-      ] as const,
-  );
+  const [shows, lists, people] = detail
+    ? await readTogether((d) => [selectShows(d, only), selectLists(d), showPeopleQuery(detail)] as const)
+    : await readTogether((d) => [selectShows(d, only), selectLists(d)] as const);
   const presented = shows.map((row) => present(row, today, row.data.id === detail));
   const full = presented.find((show) => show.id === detail);
-  if (full) full.credits = await withPeople(full.credits);
+  if (full) full.credits = await withPeople(full.credits, people);
   return {
     shows: presented,
     collections: lists,
@@ -183,7 +204,7 @@ const summaries = rowSnapshot<Show>(500);
 export async function librarySummary(today = todayLocal()) {
   const snapshot = summaries(today);
   const [rows, lists] = await readTogether((d) =>
-    [selectShows(d, undefined, snapshot.versions), selectLists(d)] as const,
+    [selectShows(d, undefined, snapshot.versions, true), selectLists(d)] as const,
   );
   const versions = createHash("sha256").update(JSON.stringify(["shows-v1", today, lists]));
   const shows = rows.map((row) => {

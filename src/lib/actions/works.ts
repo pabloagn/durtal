@@ -12,6 +12,7 @@ import { bookAuthorQueries } from "@/lib/catalogue/book-credits";
 import { curationQueries } from "@/lib/catalogue/curation-store";
 import { planBookWork, workSubjectQueries } from "@/lib/catalogue/book-store";
 import { db } from "@/lib/db";
+import { batchedRows } from "@/lib/db/read-batch";
 import { atomic } from "@/lib/db/atomic";
 import { ebooksForWork, lockReaderBindings, lockReaderNotes, withReaderWriteRetry } from "@/lib/reading/reader-write-locks";
 import { workSeriesPlan, resultRows } from "@/lib/series/work-series";
@@ -32,7 +33,6 @@ import {
   eq,
   desc,
   asc,
-  count,
   and,
   inArray,
 } from "drizzle-orm";
@@ -298,7 +298,9 @@ export async function getWorksWith<T>(
 export async function getWorkCount(search?: string, filters?: WorkFilters) {
   const where = await buildWorkConditions(search, filters);
 
-  const [result] = await db.select({ count: count() }).from(works).where(where);
+  const [result] = await batchedRows<{ count: number }>(
+    sql`select count(*)::int as count from ${works} where ${where}`,
+  );
   return result.count;
 }
 

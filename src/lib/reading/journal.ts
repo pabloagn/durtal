@@ -6,6 +6,7 @@
  */
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { batchedReads } from "@/lib/db/read-batch";
 import { resultRows } from "@/lib/harmonization/store";
 import { textSearchCondition } from "@/lib/actions/utils/text-search";
 import type { ReadingDatePrecision, ReadingFormat, ReadingStatus } from "./constants";
@@ -158,7 +159,7 @@ export interface FinishedRead {
 /** The latest finished reads, newest first; unknown dates last */
 export async function getRecentlyFinished(limit: number): Promise<FinishedRead[]> {
   return resultRows<FinishedRead>(
-    await db.execute(sql`select r.id, r.work_id as "workId", w.title, w.slug,
+    await batchedReads.execute(sql`select r.id, r.work_id as "workId", w.title, w.slug,
         coalesce((select coalesce(e.thumbnail_s3_key, e.cover_s3_key) from editions e where e.id = r.edition_id), ${workCoverSql(sql`w.id`)}) as cover,
         r.finished_on::text as "finishedOn", r.finished_precision as "finishedPrecision", ${readingRatingSql("r")} as rating
       from readings r join works w on w.id = r.work_id
