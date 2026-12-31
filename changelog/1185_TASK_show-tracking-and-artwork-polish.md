@@ -27,3 +27,9 @@ Season controls show progress and support touch and keyboard navigation. Spoiler
 The full local run passed 9,402 application tests in 905 files. All 14 Python modules passed, with the 47 eBook simulator tests completed in separate runs after a stalled pipe read. After the final touch layout adjustment, 112 affected tests, type checking, lint on the changed UI, the production build and browser checks passed. The build retains an eBook file-tracing warning.
 
 The layout audit covered 22 views in five desktop and phone configurations. Additional checks covered narrow and landscape search, a first watch from search, preserving a partial watch through Undo, cast alignment, thumbnail visibility and saving, reloading and resetting both crops. The Shows route measured 69 KB. The browser journey runs on a disposable preview seeded with the four example shows. No live migration, deployment or physical phone acceptance was performed.
+
+### Coming soon and Calendar follow-up
+
+Both lists use the same padded, full-width episode links. The date moves below the episode number on screens narrower than 390 pixels. The poster and date have equal outer insets at larger widths, including on hover and keyboard focus.
+
+Verified both lists with The Pitt in five desktop and mobile layouts. The January 7 entry opens Season 3. All 78 Shows tests, type checking, lint on the changed file and the production build passed. The Shows page measured 69 KB. Both local preview addresses now serve the same build with attribution confined to Settings.

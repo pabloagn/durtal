@@ -392,9 +392,12 @@ interface Airing {
 function Airings({ rows }: { rows: Airing[] }) {
   const { today, settings } = useShows();
   return (
-    <ul className="divide-y divide-glass-border">
+    <ul className="divide-y divide-glass-border rounded-sm border border-glass-border">
       {rows.map(({ show, ep }) => (
-        <li key={show.id + "-" + ep.id}>
+        <li
+          key={show.id + "-" + ep.id}
+          className="first:rounded-t-sm last:rounded-b-sm"
+        >
           <Link
             href={
               showHref(show) +
@@ -402,27 +405,29 @@ function Airings({ rows }: { rows: Airing[] }) {
               encodeURIComponent(ep.id) +
               "#episodes"
             }
-            className="flex items-center gap-4 py-3 transition-colors hover:bg-bg-secondary"
+            className="flex items-center gap-3 rounded-[inherit] bg-bg-secondary p-3 transition-colors hover:bg-bg-tertiary focus-visible:bg-bg-tertiary sm:gap-4 sm:p-4"
           >
             <div className="w-11 shrink-0 overflow-hidden rounded-sm">
               <Poster hit={show} />
             </div>
-            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <p className="type-item-title">{show.title}</p>
-              <p className="text-xs text-fg-secondary">
-                {code(ep)}
-                {settings.spoilers &&
-                !show.log.events.some((e) => e.episodeId === ep.id)
-                  ? ""
-                  : " · " + titleFor(ep, false)}
-              </p>
+            <div className="flex min-w-0 flex-1 flex-col gap-1 min-[390px]:flex-row min-[390px]:items-center min-[390px]:gap-4">
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <p className="type-item-title">{show.title}</p>
+                <p className="text-xs text-fg-secondary">
+                  {code(ep)}
+                  {settings.spoilers &&
+                  !show.log.events.some((e) => e.episodeId === ep.id)
+                    ? ""
+                    : " · " + titleFor(ep, false)}
+                </p>
+              </div>
+              <time
+                className="shrink-0 whitespace-nowrap font-mono text-micro text-fg-secondary"
+                dateTime={ep.airDate ?? undefined}
+              >
+                {ep.airDate === today ? "Today" : displayDate(ep.airDate)}
+              </time>
             </div>
-            <time
-              className="max-w-24 text-right font-mono text-micro text-fg-secondary"
-              dateTime={ep.airDate ?? undefined}
-            >
-              {ep.airDate === today ? "Today" : displayDate(ep.airDate)}
-            </time>
           </Link>
         </li>
       ))}
